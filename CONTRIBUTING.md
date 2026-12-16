@@ -8,7 +8,7 @@ Thank you for taking a look. The project is at the design stage, so review matte
 - **Missing attacks:** something an attacker in the threat model could do that no statement rules out.
 - **Experience with seL4 proofs:** what can be reused, and what will be harder than we think.
 
-Please open an issue and name the statement or section, for example "O9" or "SPEC.md section 5.2".
+For questions, ideas and introductions, use the [forum](https://github.com/coolartifacts/qed8s/discussions). For a concrete error, please open an issue and name the statement or section, for example "O9" or "SPEC.md section 5.2".
 
 ## Rules for changes
 

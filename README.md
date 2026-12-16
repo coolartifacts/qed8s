@@ -4,6 +4,8 @@
 *Kubernetes, quod erat demonstrandum.*
 
 > **Status: design draft.** There is no code yet, and nothing of our own has been proven yet. The documents describe what we plan to build and prove. We publish them early because we want them to be challenged.
+>
+> **We are looking for contributors.** Introduce yourself or ask anything in the [forum](https://github.com/coolartifacts/qed8s/discussions).
 
 ## Why
 
@@ -88,9 +90,20 @@ Section 10 of the [specification](docs/SPEC.md) lists the design decisions, incl
 
 We start on 64-bit Arm, first in the QEMU emulator and then on a development board.
 
-## How to help
+## Contributors wanted
 
-At this stage, the most useful contribution is criticism: a wrong assumption, a statement that says less than it seems to, or an attack we missed. Experience with seL4 proofs is especially welcome. See [CONTRIBUTING.md](CONTRIBUTING.md).
+We are looking for people who would like to build this with us. Experience in any one of these areas helps:
+
+- **Formal proofs:** Isabelle/HOL, the seL4 proofs, or verified Rust
+- **Systems:** seL4, Microkit, virtual machine monitors, virtio, Arm SMMU
+- **Distributed systems:** consensus, orchestration, Kubernetes
+- **Security:** cryptographic protocols, attestation, attacking designs like this one
+
+At this stage, the most useful contribution is criticism: a wrong assumption, a statement that says less than it seems to, or an attack we missed. You don't need to be an expert to ask a good question.
+
+- **Questions, ideas and introductions:** [forum](https://github.com/coolartifacts/qed8s/discussions)
+- **Concrete errors:** [issues](https://github.com/coolartifacts/qed8s/issues)
+- **How we work:** [CONTRIBUTING.md](CONTRIBUTING.md)
 
 ## License
 
