@@ -1,0 +1,38 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 860 500" width="860" height="500" role="img" aria-labelledby="t d" font-family="-apple-system,'Segoe UI',Helvetica,Arial,sans-serif">
+<title id="t">How the proofs build on each other</title>
+<desc id="d">Seven layers from hardware assumptions at the bottom to the end-to-end claim at the top. Each uses only what the layer below provides.</desc>
+<defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#3a3e47"/></marker></defs>
+<rect x="0.5" y="0.5" width="859" height="499" rx="12" fill="#ffffff" stroke="#d9dbe0"/>
+<rect x="30" y="26" width="640" height="46" rx="8" fill="#f0faf3" stroke="#1f7a3f" stroke-width="1.8" stroke-dasharray="7 5"/>
+<text x="50" y="55" font-size="15" fill="#0f3d20" text-anchor="start" font-weight="600">6  End to end</text>
+<text x="215" y="55" font-size="14" fill="#0f3d20" text-anchor="start">the complete security claim</text>
+<rect x="30" y="86" width="640" height="46" rx="8" fill="#f0faf3" stroke="#1f7a3f" stroke-width="1.8" stroke-dasharray="7 5"/>
+<text x="50" y="115" font-size="15" fill="#0f3d20" text-anchor="start" font-weight="600">5  Node control</text>
+<text x="215" y="115" font-size="14" fill="#0f3d20" text-anchor="start">nodes do only what the history allows</text>
+<rect x="30" y="146" width="640" height="46" rx="8" fill="#f0faf3" stroke="#1f7a3f" stroke-width="1.8" stroke-dasharray="7 5"/>
+<text x="50" y="175" font-size="15" fill="#0f3d20" text-anchor="start" font-weight="600">4  Cluster state</text>
+<text x="215" y="175" font-size="14" fill="#0f3d20" text-anchor="start">one history with only permitted entries</text>
+<rect x="30" y="206" width="640" height="46" rx="8" fill="#f0faf3" stroke="#1f7a3f" stroke-width="1.8" stroke-dasharray="7 5"/>
+<text x="50" y="235" font-size="15" fill="#0f3d20" text-anchor="start" font-weight="600">3  Protected data</text>
+<text x="215" y="235" font-size="14" fill="#0f3d20" text-anchor="start">private, authentic networks, volumes and node links</text>
+<rect x="30" y="266" width="640" height="46" rx="8" fill="#f0faf3" stroke="#1f7a3f" stroke-width="1.8" stroke-dasharray="7 5"/>
+<text x="50" y="295" font-size="15" fill="#0f3d20" text-anchor="start" font-weight="600">2  Separation</text>
+<text x="215" y="295" font-size="14" fill="#0f3d20" text-anchor="start">pods are isolated, even when created at runtime</text>
+<rect x="30" y="326" width="640" height="46" rx="8" fill="#d3f0dc" stroke="#1f7a3f" stroke-width="1.8"/>
+<text x="50" y="355" font-size="15" fill="#0f3d20" text-anchor="start" font-weight="600">1  Kernel</text>
+<text x="215" y="355" font-size="14" fill="#0f3d20" text-anchor="start">every kernel call does exactly what is specified</text>
+<rect x="30" y="386" width="640" height="46" rx="8" fill="#fdeccb" stroke="#b9770e" stroke-width="1.8"/>
+<text x="50" y="415" font-size="15" fill="#573703" text-anchor="start" font-weight="600">0  Hardware</text>
+<text x="215" y="415" font-size="14" fill="#573703" text-anchor="start">assumed to behave as documented</text>
+<path d="M705 430 L705 30" fill="none" stroke="#3a3e47" stroke-width="2" marker-end="url(#a)"/>
+<text x="722" y="210" font-size="13" fill="#3a3e47" text-anchor="start">Each layer uses</text>
+<text x="722" y="230" font-size="13" fill="#3a3e47" text-anchor="start">only what the</text>
+<text x="722" y="250" font-size="13" fill="#3a3e47" text-anchor="start">layers below</text>
+<text x="722" y="270" font-size="13" fill="#3a3e47" text-anchor="start">provide.</text>
+<rect x="30" y="464" width="22" height="14" rx="3" fill="#d3f0dc" stroke="#1f7a3f" stroke-width="1.5"/>
+<text x="60" y="476" font-size="13" fill="#3a3e47" text-anchor="start">existing seL4 proofs, to be extended</text>
+<rect x="300" y="464" width="22" height="14" rx="3" fill="#f0faf3" stroke="#1f7a3f" stroke-width="1.5" stroke-dasharray="4 3"/>
+<text x="330" y="476" font-size="13" fill="#3a3e47" text-anchor="start">to prove</text>
+<rect x="410" y="464" width="22" height="14" rx="3" fill="#fdeccb" stroke="#b9770e" stroke-width="1.5"/>
+<text x="440" y="476" font-size="13" fill="#3a3e47" text-anchor="start">assumption</text>
+</svg>

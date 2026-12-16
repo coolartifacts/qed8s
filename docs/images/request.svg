@@ -1,0 +1,56 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 300" width="900" height="300" role="img" aria-labelledby="t d" font-family="-apple-system,'Segoe UI',Helvetica,Arial,sans-serif">
+<title id="t">From a signed request to a running pod</title>
+<desc id="d">The owner signs; the API front end, replicated log, controllers, node agent and VM manager act in turn. The untrusted scheduler only proposes placements to a checker.</desc>
+<defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#3a3e47"/></marker></defs>
+<rect x="0.5" y="0.5" width="899" height="299" rx="12" fill="#ffffff" stroke="#d9dbe0"/>
+<rect x="20" y="40" width="110" height="88" rx="8" fill="#ffffff" stroke="#5b606b" stroke-width="1.8"/>
+<text x="75.0" y="71.0" font-size="14" fill="#22252b" text-anchor="middle" font-weight="600">Owner</text>
+<text x="75.0" y="90.0" font-size="13" fill="#22252b" text-anchor="middle">signs one</text>
+<text x="75.0" y="109.0" font-size="13" fill="#22252b" text-anchor="middle">action</text>
+<rect x="145" y="40" width="110" height="88" rx="8" fill="#f0faf3" stroke="#1f7a3f" stroke-width="1.8" stroke-dasharray="7 5"/>
+<text x="200.0" y="71.0" font-size="14" fill="#0f3d20" text-anchor="middle" font-weight="600">API front end</text>
+<text x="200.0" y="90.0" font-size="13" fill="#0f3d20" text-anchor="middle">checks the</text>
+<text x="200.0" y="109.0" font-size="13" fill="#0f3d20" text-anchor="middle">signature</text>
+<path d="M130 84 L144 84" fill="none" stroke="#3a3e47" stroke-width="2" marker-end="url(#a)"/>
+<rect x="270" y="40" width="110" height="88" rx="8" fill="#f0faf3" stroke="#1f7a3f" stroke-width="1.8" stroke-dasharray="7 5"/>
+<text x="325.0" y="71.0" font-size="14" fill="#0f3d20" text-anchor="middle" font-weight="600">Replicated log</text>
+<text x="325.0" y="90.0" font-size="13" fill="#0f3d20" text-anchor="middle">one history</text>
+<text x="325.0" y="109.0" font-size="13" fill="#0f3d20" text-anchor="middle">for all nodes</text>
+<path d="M255 84 L269 84" fill="none" stroke="#3a3e47" stroke-width="2" marker-end="url(#a)"/>
+<rect x="395" y="40" width="110" height="88" rx="8" fill="#f0faf3" stroke="#1f7a3f" stroke-width="1.8" stroke-dasharray="7 5"/>
+<text x="450.0" y="71.0" font-size="14" fill="#0f3d20" text-anchor="middle" font-weight="600">Controllers</text>
+<text x="450.0" y="90.0" font-size="13" fill="#0f3d20" text-anchor="middle">only within the</text>
+<text x="450.0" y="109.0" font-size="13" fill="#0f3d20" text-anchor="middle">signed spec</text>
+<path d="M380 84 L394 84" fill="none" stroke="#3a3e47" stroke-width="2" marker-end="url(#a)"/>
+<rect x="520" y="40" width="110" height="88" rx="8" fill="#f0faf3" stroke="#1f7a3f" stroke-width="1.8" stroke-dasharray="7 5"/>
+<text x="575.0" y="71.0" font-size="14" fill="#0f3d20" text-anchor="middle" font-weight="600">Node agent</text>
+<text x="575.0" y="90.0" font-size="13" fill="#0f3d20" text-anchor="middle">checks again</text>
+<text x="575.0" y="109.0" font-size="13" fill="#0f3d20" text-anchor="middle">before starting</text>
+<path d="M505 84 L519 84" fill="none" stroke="#3a3e47" stroke-width="2" marker-end="url(#a)"/>
+<rect x="645" y="40" width="110" height="88" rx="8" fill="#f0faf3" stroke="#1f7a3f" stroke-width="1.8" stroke-dasharray="7 5"/>
+<text x="700.0" y="71.0" font-size="14" fill="#0f3d20" text-anchor="middle" font-weight="600">VM manager</text>
+<text x="700.0" y="90.0" font-size="13" fill="#0f3d20" text-anchor="middle">creates the</text>
+<text x="700.0" y="109.0" font-size="13" fill="#0f3d20" text-anchor="middle">VM, attests it</text>
+<path d="M630 84 L644 84" fill="none" stroke="#3a3e47" stroke-width="2" marker-end="url(#a)"/>
+<rect x="770" y="40" width="110" height="88" rx="8" fill="#e3edfb" stroke="#3b6fb5" stroke-width="1.8"/>
+<text x="825.0" y="71.0" font-size="14" fill="#17345c" text-anchor="middle" font-weight="600">Pod VM</text>
+<text x="825.0" y="90.0" font-size="13" fill="#17345c" text-anchor="middle">runs the</text>
+<text x="825.0" y="109.0" font-size="13" fill="#17345c" text-anchor="middle">workload</text>
+<path d="M755 84 L769 84" fill="none" stroke="#3a3e47" stroke-width="2" marker-end="url(#a)"/>
+<rect x="20" y="190" width="150" height="56" rx="8" fill="#ececef" stroke="#7b7f8a" stroke-width="1.8"/>
+<text x="95.0" y="214.0" font-size="14" fill="#2f323a" text-anchor="middle" font-weight="600">Scheduler</text>
+<text x="95.0" y="233.0" font-size="13" fill="#2f323a" text-anchor="middle">proposes a node</text>
+<rect x="225" y="190" width="180" height="56" rx="8" fill="#f0faf3" stroke="#1f7a3f" stroke-width="1.8" stroke-dasharray="7 5"/>
+<text x="315.0" y="214.0" font-size="14" fill="#0f3d20" text-anchor="middle" font-weight="600">Placement checker</text>
+<text x="315.0" y="233.0" font-size="13" fill="#0f3d20" text-anchor="middle">accepts or rejects</text>
+<path d="M170 218 L223 218" fill="none" stroke="#3a3e47" stroke-width="2" marker-end="url(#a)"/>
+<path d="M325 190 L325 130" fill="none" stroke="#3a3e47" stroke-width="2" marker-end="url(#a)"/>
+<text x="430" y="208" font-size="13" fill="#3a3e47" text-anchor="start">An untrusted part may propose,</text>
+<text x="430" y="227" font-size="13" fill="#3a3e47" text-anchor="start">but only a proven part decides.</text>
+<rect x="20" y="268" width="22" height="14" rx="3" fill="#f0faf3" stroke="#1f7a3f" stroke-width="1.5" stroke-dasharray="4 3"/>
+<text x="50" y="280" font-size="13" fill="#3a3e47" text-anchor="start">to prove</text>
+<rect x="130" y="268" width="22" height="14" rx="3" fill="#e3edfb" stroke="#3b6fb5" stroke-width="1.5"/>
+<text x="160" y="280" font-size="13" fill="#3a3e47" text-anchor="start">affects only its own pod</text>
+<rect x="330" y="268" width="22" height="14" rx="3" fill="#ececef" stroke="#7b7f8a" stroke-width="1.5"/>
+<text x="360" y="280" font-size="13" fill="#3a3e47" text-anchor="start">untrusted</text>
+</svg>

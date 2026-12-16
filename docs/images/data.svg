@@ -1,0 +1,42 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 860 360" width="860" height="360" role="img" aria-labelledby="t d" font-family="-apple-system,'Segoe UI',Helvetica,Arial,sans-serif">
+<title id="t">How pod data stays protected</title>
+<desc id="d">Readable data goes from the pod to the crypto component, which passes only encrypted data to the node VM and on to the disk or network.</desc>
+<defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#3a3e47"/></marker></defs>
+<rect x="0.5" y="0.5" width="859" height="359" rx="12" fill="#ffffff" stroke="#d9dbe0"/>
+<rect x="30" y="50" width="160" height="90" rx="8" fill="#e3edfb" stroke="#3b6fb5" stroke-width="1.8"/>
+<text x="110.0" y="82.0" font-size="15" fill="#17345c" text-anchor="middle" font-weight="600">Pod VM</text>
+<text x="110.0" y="101.0" font-size="13" fill="#17345c" text-anchor="middle">works with</text>
+<text x="110.0" y="120.0" font-size="13" fill="#17345c" text-anchor="middle">readable data</text>
+<rect x="260" y="50" width="170" height="90" rx="8" fill="#f0faf3" stroke="#1f7a3f" stroke-width="1.8" stroke-dasharray="7 5"/>
+<text x="345.0" y="82.0" font-size="15" fill="#0f3d20" text-anchor="middle" font-weight="600">Crypto component</text>
+<text x="345.0" y="101.0" font-size="13" fill="#0f3d20" text-anchor="middle">holds the keys and</text>
+<text x="345.0" y="120.0" font-size="13" fill="#0f3d20" text-anchor="middle">disk fingerprints</text>
+<rect x="500" y="50" width="150" height="90" rx="8" fill="#ececef" stroke="#7b7f8a" stroke-width="1.8"/>
+<text x="575.0" y="91.0" font-size="15" fill="#2f323a" text-anchor="middle" font-weight="600">Node VM</text>
+<text x="575.0" y="110.0" font-size="13" fill="#2f323a" text-anchor="middle">Linux drivers</text>
+<rect x="715" y="50" width="115" height="90" rx="8" fill="#ececef" stroke="#7b7f8a" stroke-width="1.8"/>
+<text x="772.5" y="82.0" font-size="15" fill="#2f323a" text-anchor="middle" font-weight="600">Disk or</text>
+<text x="772.5" y="101.0" font-size="13" fill="#2f323a" text-anchor="middle">platform</text>
+<text x="772.5" y="120.0" font-size="13" fill="#2f323a" text-anchor="middle">network</text>
+<path d="M193 95 L257 95" fill="none" stroke="#3a3e47" stroke-width="2" marker-end="url(#a)" marker-start="url(#a)"/>
+<text x="225.0" y="38" font-size="13" fill="#1f7a3f" text-anchor="middle" font-weight="600">readable</text>
+<path d="M433 95 L497 95" fill="none" stroke="#3a3e47" stroke-width="2" marker-end="url(#a)" marker-start="url(#a)"/>
+<text x="465.0" y="38" font-size="13" fill="#a33a1f" text-anchor="middle" font-weight="600">encrypted</text>
+<path d="M653 95 L712 95" fill="none" stroke="#3a3e47" stroke-width="2" marker-end="url(#a)" marker-start="url(#a)"/>
+<text x="682.5" y="38" font-size="13" fill="#a33a1f" text-anchor="middle" font-weight="600">encrypted</text>
+<text x="30" y="186" font-size="15" fill="#22252b" text-anchor="start" font-weight="600">If the node VM is compromised, it can try to … (planned behaviour)</text>
+<text x="50" y="214" font-size="14" fill="#22252b" text-anchor="start">•  read the data</text>
+<text x="230" y="214" font-size="14" fill="#3a3e47" text-anchor="start">It sees only ciphertext, sizes and timing.</text>
+<text x="50" y="239" font-size="14" fill="#22252b" text-anchor="start">•  change the data</text>
+<text x="230" y="239" font-size="14" fill="#3a3e47" text-anchor="start">The change is detected and the data refused.</text>
+<text x="50" y="264" font-size="14" fill="#22252b" text-anchor="start">•  return an old copy</text>
+<text x="230" y="264" font-size="14" fill="#3a3e47" text-anchor="start">The fingerprint does not match, so it is refused.</text>
+<text x="50" y="289" font-size="14" fill="#22252b" text-anchor="start">•  stop working</text>
+<text x="230" y="289" font-size="14" fill="#3a3e47" text-anchor="start">This succeeds: availability is not guaranteed.</text>
+<rect x="30" y="328" width="22" height="14" rx="3" fill="#f0faf3" stroke="#1f7a3f" stroke-width="1.5" stroke-dasharray="4 3"/>
+<text x="60" y="340" font-size="13" fill="#3a3e47" text-anchor="start">to prove</text>
+<rect x="140" y="328" width="22" height="14" rx="3" fill="#e3edfb" stroke="#3b6fb5" stroke-width="1.5"/>
+<text x="170" y="340" font-size="13" fill="#3a3e47" text-anchor="start">affects only its own pod</text>
+<rect x="340" y="328" width="22" height="14" rx="3" fill="#ececef" stroke="#7b7f8a" stroke-width="1.5"/>
+<text x="370" y="340" font-size="13" fill="#3a3e47" text-anchor="start">untrusted</text>
+</svg>

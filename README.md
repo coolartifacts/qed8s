@@ -1,0 +1,97 @@
+# qed8s
+
+**A container platform whose security is meant to be proven end to end.**
+*Kubernetes, quod erat demonstrandum.*
+
+> **Status: design draft.** There is no code yet, and nothing of our own has been proven yet. The documents describe what we plan to build and prove. We publish them early because we want them to be challenged.
+
+## Why
+
+On most container platforms, whoever controls the host controls every workload on it. The software that keeps workloads apart, such as the Linux kernel and the orchestrator, has millions of lines of code. That is far too much to prove correct.
+
+qed8s takes a different route: **keep the parts that matter for security small, prove them, and treat everything else as potentially hostile.**
+
+The goal is that workloads from different owners can share the same hardware, and that only the hardware and the owners' signing keys have to be trusted.
+
+## Principles
+
+- **Every pod is a virtual machine** on the [seL4](https://sel4.systems) microkernel.
+- **Only owners decide** what runs, and who may connect to their networks and volumes. Each signature authorizes exactly one action. Even the owner of the cluster has no access to other owners' pods.
+- **Untrusted parts stay untrusted.** Drivers, the scheduler and guest kernels may be compromised. By design, they can then hurt availability, but not isolation, integrity or confidentiality.
+- **Pod content is never trusted.** We want to prove isolation and control around a pod, not what happens inside it.
+
+## How it works
+
+The drawings show the planned design.
+
+### What runs on a node
+
+Only the green parts have to be proven. The large Linux drivers run in a separate virtual machine, which is treated as hostile.
+
+![Pod VMs and the driver VM run on top of the node agent, VM manager and crypto component, which run on the seL4 microkernel and the hardware](docs/images/node.svg)
+
+### From a signed request to a running pod
+
+An owner signs a request. Each step checks it again or stays within what was signed.
+
+![An owner's signed action passes through the API front end, replicated log, controllers, node agent and VM manager before a pod starts; the untrusted scheduler only proposes placements to a checker](docs/images/request.svg)
+
+### How data stays protected
+
+Pods work with readable data. Before any of it reaches the drivers, it is encrypted.
+
+![Data is readable between the pod and the crypto component, and encrypted from there through the node VM to the disk or platform network](docs/images/data.svg)
+
+This covers volumes and platform networks. Traffic to outside networks must be protected by the pod itself, for example with TLS.
+
+### How the proofs build on each other
+
+Each layer exports a few statements. The layer above may use only those, never internal details, so that one layer can change without breaking the proofs above it.
+
+![Seven proof layers, from hardware assumptions through kernel, separation, protected data, cluster state and node control to the end-to-end claim](docs/images/layers.svg)
+
+## What we do not claim
+
+- **Availability:** a compromised part can still delay or stop pods.
+- **Side channels:** timing and cache effects are out of scope for now.
+- **Hardware and firmware:** we assume that they work as documented.
+- **Harmless pods:** a pod may contain malicious software, and can attack whatever its owner lets it connect to.
+
+## Hard open problems
+
+1. **Device memory access (DMA).** seL4's proofs do not cover the IOMMU. Until that is closed, a compromised driver VM could get around the isolation.
+2. **Confidentiality with pods created at runtime.** seL4's confidentiality proof covers static systems, so we need our own.
+3. **Multicore.** seL4's verified configurations do not cover multicore, so we start with one core per node.
+
+Section 10 of the [specification](docs/SPEC.md) lists the design decisions, including those still open.
+
+## Documents
+
+| Document | Content |
+|---|---|
+| [Design](docs/DESIGN.md) | Architecture, threat model, statements to prove, scope and phases |
+| [Specification](docs/SPEC.md) | First precise version of every statement, and how the proofs build on each other |
+| [Platform coverage](docs/platform-coverage.md) | Which existing seL4 proofs we can use, where the gaps are, and a comparison with the AWS Nitro Isolation Engine |
+
+## Roadmap
+
+| Phase | Goal | Status |
+|---|---|---|
+| 0 | Platform choice and initial specification | **In progress** |
+| 1 | Prototype: a pod starts from a signed manifest | Next |
+| 2 | Pods created and deleted on demand, with encrypted I/O | Planned |
+| 3 | Several nodes run signed Deployments | Planned |
+| 4–5 | Final specification and proofs | Planned |
+| 6–7 | Hardening, then confidential pods | Planned |
+
+We start on 64-bit Arm, first in the QEMU emulator and then on a development board.
+
+## How to help
+
+At this stage, the most useful contribution is criticism: a wrong assumption, a statement that says less than it seems to, or an attack we missed. Experience with seL4 proofs is especially welcome. See [CONTRIBUTING.md](CONTRIBUTING.md).
+
+## License
+
+Licensed under either the [Apache License 2.0](LICENSE-APACHE) or the [MIT License](LICENSE-MIT), at your option. This covers code, proofs, documents and drawings. Changes to seL4's own files stay under seL4's licenses.
+
+qed8s is a project of Cool Artifacts SAS. It is not affiliated with or endorsed by the Kubernetes project, the CNCF or the seL4 Foundation.

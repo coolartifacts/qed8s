@@ -1,0 +1,341 @@
+# qed8s initial specification
+
+*Draft 0.1, 16 December 2026. Not yet reviewed. Phase 0 deliverable, see `DESIGN.md` section 6.3.*
+
+This document gives first precise versions of P1–P7 and O1–O11. It is written in plain mathematics, so that it can be reviewed before a prover is chosen. Nothing here has been machine-checked.
+
+It covers plain-VM pods on AArch64 with one core per node. Confidential pods (T1–T7, A1–A3) are not included.
+
+## 1. Conventions
+
+- A **state** describes the system at one moment. A **trace** is a sequence of states and events.
+- An **invariant** holds in every reachable state. A **trace property** holds for every trace.
+- `f : A ⇀ B` is a partial function. `f[x]` is undefined if `x` is not in `dom(f)`.
+- `L[0..k)` is the first `k` entries of the log `L`.
+- "Only if" statements say what the platform never does. They do not promise that something happens, because availability is not proven.
+- Anything marked **[D*n*]** depends on a decision in section 10.
+
+## 2. Domains
+
+A **domain** is a unit of isolation. Each node `n` has these domains:
+
+| Domain | Contains | Trust |
+|---|---|---|
+| `pod(p)` | One pod instance: workload, guest kernel, in-pod agent and its VMM | Arbitrary behaviour assumed |
+| `nodeVM(n)` | Linux, device drivers, virtio backends | Arbitrary behaviour assumed |
+| `vmm(n)` | VM manager | Proven |
+| `agent(n)` | Node agent | Proven |
+| `crypto(n)` | Crypto component | Proven |
+| `core(n)` | Orchestrator core (control-plane nodes only) | Proven |
+| `ext` | Everything outside the nodes: cables, outside networks, owners' machines, attackers | Arbitrary behaviour assumed |
+
+"Arbitrary behaviour" means that the proofs must hold for every possible program in that domain. The scheduler and the key brokers are ordinary pods. The scheduler only gets the additional channel C11.
+
+## 3. Channel model
+
+Information may flow between two domains only through these channels. Every other pair must be isolated.
+
+| # | From → to | Content | Limits |
+|---|---|---|---|
+| C1 | `pod(p)` ↔ `crypto(n)` | Virtio queues for declared networks and volumes | Only queues belonging to `p` |
+| C2 | `crypto(n)` ↔ `nodeVM(n)` | Protected packets and blocks | Ciphertext, except traffic to outside networks, which the platform does not encrypt |
+| C3 | `nodeVM(n)` ↔ `ext` | Network and disk traffic | None: both sides are untrusted |
+| C4 | `core(n)`, `agent(n)` ↔ `crypto(n)` | Control messages, log storage | Leave the node only through C2, protected |
+| C5 | `agent(n)` → `vmm(n)` | `create_pod`, `destroy_pod`, `assign_device`, `release_device`, `create_channel` | Only the node agent can call these |
+| C6 | `vmm(n)` → `agent(n)` | Results and pod exit status | No pod memory content |
+| C7 | `agent(n)` ↔ `pod(p)` | Exec, log and debug requests and session data | Requests satisfy P6; session data is ciphertext |
+| C8 | `pod(p)` ↔ `vmm(n)` | `attest(report_data)` and the report | The report concerns only `p` |
+| C9 | `vmm(n)` → `pod(p)` | Creation and destruction | Only caused by C5 |
+| C10 | `agent(n)` → `crypto(n)` | Which pod joins which network or volume | Satisfies O9 |
+| C11 | `pod(p)` ↔ `core(n)`, through `crypto(n)` | Placement proposals from the scheduler, and the data it needs to decide | The scheduler sees resource requests, constraints and node capacity of all pods, but no other manifest content |
+
+**Accepted leaks.** The node VM can see packet and block sizes, block addresses, timing, and which nodes communicate. Every pod may learn about others through timing and shared resource use. These are excluded from the claims explicitly, not by omission.
+
+`Policy` is the set of domain pairs connected by C1–C11.
+
+## 4. Node state
+
+```
+owner   : Frame ⇀ Domain             who owns each memory frame (undefined = free)
+shared  : Frame ⇀ (Domain × Domain)  frames used as a channel between two domains
+cpuMap  : Domain → Set(Frame)        frames a domain can access with the CPU
+dev     : Device ⇀ Domain            which VM a DMA device is assigned to
+dmaMap  : Device → Set(Frame)        frames a device can access through the SMMU
+vcpu    : VCpu ⇀ Domain              which domain a virtual CPU belongs to
+```
+
+Kernel memory and page tables, including SMMU tables, belong to no domain and must never appear in any `cpuMap` or `dmaMap`.
+
+## 5. Cluster state
+
+### 5.1 Objects and actions
+
+Pods, Deployments, networks, volumes, approvals and other API resources are all **objects**:
+
+```
+Object = { kind, ownerKey, version, live, content }
+State  = { obj : ObjId ⇀ Object, usedActions : Set(ActionId), placements, execs }
+```
+
+Deleted objects stay in `obj` with `live = false`, so an object ID is never reused.
+
+Three kinds of approval are objects as well:
+
+- `UseApproval { resource, target }`, where the resource is a network or a volume and the target is a pod or a Deployment. Its owner must be the resource's owner.
+- `NodeApproval { hardwareKey }`. Its owner must be the cluster owner.
+- `OwnerAdmission { admittedKey }`. Its owner must be the cluster owner, and `admittedKey` must never have appeared in an earlier `OwnerAdmission`, live or deleted.
+
+Withdrawing an approval means deleting that object. Approvals cannot be updated, only deleted and replaced.
+
+A signed **action** is:
+
+```
+Action = { cluster, op, objId, version, actionId, content }     op ∈ {create, update, delete, exec, logs, debug}
+```
+
+### 5.2 When an action is accepted
+
+`accept(S, a, sig)` holds if and only if:
+
+1. `a.cluster` is this cluster and `a.actionId ∉ S.usedActions`.
+2. `sig` is a valid signature on all of `a` by the key `k`, where:
+
+| `op` | Key `k` | Further conditions |
+|---|---|---|
+| `create` | `a.content.ownerKey` | `a.objId ∉ dom(S.obj)`. For `UseApproval`, `k` is the key of the resource's owner. For `NodeApproval` and `OwnerAdmission`, `k` is the cluster owner's key. For `UseApproval` and all other objects, a live `OwnerAdmission` names `k` |
+| `update` | `S.obj[a.objId].ownerKey` | Object is live; `a.version` is its current version; the owner key stays the same and is still admitted |
+| `delete` | `S.obj[a.objId].ownerKey` | Object is live; `a.version` is its current version |
+| `exec`, `logs`, `debug` | Owner key of the pod | Pod is live; the action names one pod instance |
+
+### 5.3 The log
+
+The log `L` is a sequence of entries. `state(L)` is the result of applying its entries in order to the empty state. Entries are:
+
+- `Owner(a, sig)`: an accepted owner action;
+- `Instance(p, source, spec)`: pod instance `p` is created from a live Pod or Deployment;
+- `Place(p, n)`: instance `p` is assigned to node `n`;
+- `Retire(p)`: a controller ends an instance;
+- `Volume(v, n, fingerprint)`: the crypto component of node `n` records the state of volume `v`, or attaches or detaches it.
+
+Each start of a pod uses a new instance ID. A restarted pod is therefore a new instance, and an exec request for the old one does not apply to it.
+
+Helper definitions on a state `S`:
+
+```
+desired(S, n, p, spec)  :=  p was created by an Instance entry with this spec, is not retired,
+                            is placed on n, and its source object is live and at the version used
+joined(S, p, r)         :=  network or volume r is live, p's spec declares r, and
+                            ( p and r have the same owner key, or
+                              a live UseApproval names r and p's source object )
+admitted(S, hw)         :=  a live NodeApproval names the hardware key hw
+```
+
+A `UseApproval` stays valid when the approved Deployment is updated. The resource's owner approves the other owner's object, not one version of it.
+
+## 6. Node statements
+
+**P1. Kernel separation (seL4).** Let `u` and `v` be different domains.
+
+- *Integrity:* a step of `u` changes only state that `u`'s capabilities allow it to change.
+- *Confidentiality:* if two states look the same to `v` and the same step is taken in both, the results look the same to `v`, unless `Policy` allows a flow to `v` in that step.
+
+Integrity is to be derived from seL4's existing integrity proof. Confidentiality **cannot** be taken from seL4's existing theorem, which requires a static system without device or virtual timer interrupts (`platform-coverage.md`, G5). It must be proven for qed8s, on top of seL4's functional correctness and the proofs of the VM manager, node agent and crypto component **[D8]**.
+
+**P2. Separate resources (VM manager).** Invariants:
+
+```
+P2a  f ∈ cpuMap(d)  ⇒  owner[f] = d  ∨  d is one of the two domains in shared[f]
+P2b  shared[f] = (u, v)  ⇒  (u, v) is allowed by Policy
+P2c  a frame is never both owned privately and shared
+P2d  each virtual CPU belongs to at most one domain
+```
+
+Consequence: no frame owned by a pod is ever accessible to the node VM or another pod.
+
+**P3. Wipe before reuse (VM manager + seL4).** For every trace: if a frame leaves domain `u`, it contains only zeros before it is accessible to any other domain or device. A new virtual CPU starts with register values that depend only on the pod's specification.
+
+**P4. DMA confinement (VM manager + seL4 + SMMU).** Invariants for every DMA device `x`, including those of the node VM:
+
+```
+P4a  dev[x] = d  ⇒  every f ∈ dmaMap(x) satisfies owner[f] = d  ∨  d is in shared[f]
+P4b  dev[x] undefined  ⇒  dmaMap(x) = ∅
+```
+
+Trace property P4c: between two assignments of `x` to different domains, the device's mappings are removed, the SMMU's cached translations are invalidated, running transfers have ended, and the device is reset.
+
+P4 is what allows P1 to be used although DMA devices are present.
+
+**P5. Protected I/O (crypto component).** For platform networks and volumes:
+
+- *P5a:* the bytes written to C2 are the output of authenticated encryption. No nonce is used twice with the same key.
+- *P5b:* keys and plaintext never reach `nodeVM(n)`. What the node VM sees depends only on the ciphertext and the accepted leaks.
+- *P5c:* data passed to a pod was sent by an approved member of the same network, or written earlier to the same volume and block address by a pod connected to that volume. Anything else is dropped.
+- *P5d:* a network packet is delivered at most once.
+- *P5e:* while a volume is attached, a read of a block returns the data last written to it, or fails. After a restart or a move to another node, the volume's state is no older than the last flush that was confirmed to the pod; otherwise the volume is refused.
+- *P5f:* a volume is attached on at most one node at a time.
+
+For P5e, the crypto component keeps a fingerprint of each volume (the root of a hash tree). It confirms a flush to the pod only after the new fingerprint is recorded in the replicated log.
+
+**P6. Owner-signed access (node agent).** For every event `deliver(n, p, r)`, where `r` is an exec, log or debug request:
+
+- `r` is recorded in the log as an accepted owner action naming instance `p`;
+- no earlier `deliver` event for `r` exists in the trace.
+
+**P7. Honest attestation (VM manager).** For every report `R` signed by the VM manager of node `n` and requested by pod `p`:
+
+```
+R = sign(nodeKey, { measure(kernel, image, policy) loaded when p was created,
+                    instance ID p, source object, node n, report_data })
+```
+
+- The measured bytes are exactly those loaded into `p`'s memory at creation.
+- `report_data` is chosen by `p`. A pod puts its public key and the verifier's nonce there, so that a key broker can encrypt secrets to that pod.
+- The signing key is usable only by the VM manager, and only after the node booted the expected software.
+
+## 7. Orchestrator statements
+
+**O1. One signature, one action (API front end + log).** For every position `i` in `L` with `L[i] = Owner(a, sig)`: `accept(state(L[0..i)), a, sig)` holds.
+
+Consequences, to be proven from O1:
+
+- *O1a:* no action ID appears twice in the log.
+- *O1b:* after a delete, no later entry makes that object live again.
+- *O1c:* an object changes only through an action signed with its own owner's key.
+
+**O2. One history (log).** If one replica has committed `L₁` and another `L₂`, one is a prefix of the other. Committed entries are never lost while at most `f` of `2f + 1` replicas have failed. A read that starts after an entry was committed returns a state that includes it.
+
+**O3. Controllers.**
+
+- *Safety:* for every entry `Instance(p, source, spec)` at position `i`, `source` is live in `state(L[0..i))`, `spec` is exactly what its current version declares, `p` is new, and the number of active instances stays within the declared limit.
+- *Liveness:* if from some point on the owner's objects do not change, and the scheduler, nodes and network keep cooperating, the active instances eventually match the declared ones. This is the only liveness statement.
+
+**O4. Placement (placement checker).** For every entry `Place(p, n)` at position `i`: node `n` is admitted, the resources of all instances placed on `n`, including `p`, fit its capacity, and the constraints in `p`'s spec hold. `p` is not already placed.
+
+**O5. Only committed pods (node agent).** For every event `start(n, p, spec)` there is a position `k` such that:
+
+- `desired(state(L[0..k)), n, p, spec)` holds;
+- `k` includes every entry committed before the node agent began its check for this start;
+- the pod receives exactly the resources, volumes, devices and secret references in `spec`, and no undeclared network or channel.
+
+"Exactly the committed pods" in `DESIGN.md` means that no other pod is started. Whether a committed pod does start depends on availability and is not claimed.
+
+**O6. Logged before use.** Before every `deliver(n, p, r)` event, the entry for `r` is already committed. P6 and O6 share one check in the node agent.
+
+**O7. Protected control plane (crypto component + log).**
+
+- *O7a:* if a proven component on node `m` accepts a message as coming from node `n`, then `n` sent it to `m` in the current session, and `m` has not accepted it before.
+- *O7b:* the node VMs and `ext` see only ciphertext and the accepted leaks.
+- *O7c:* after a restart, a replica either continues from a state no older than its last confirmed write, or detects the rollback and does not take part until it has caught up. The method is **[D4]**.
+
+**O8. End to end.** Under the assumptions in section 9, every trace of the whole cluster satisfies the five properties in section 8. The proof uses the interface contracts below.
+
+**O9. Use of networks and volumes (API front end + node agent + crypto component).** For every event `connect(n, p, r)`, where `r` is a platform network or a volume, there is a position `k`, as in O5, with `joined(state(L[0..k)), p, r)`. The keys of `r` are used for `p`'s data only between `connect` and `disconnect`.
+
+Since `k` includes every entry committed before the check began, a pod cannot be connected again after a withdrawal without a new approval. A check already running when the withdrawal is committed may still complete. How quickly a running pod is disconnected is not claimed.
+
+**O10. Node admission (API front end + crypto component + attestation).** Cluster keys, log data or pods are given to machine `hw` in a boot session only if:
+
+- `admitted(state(L[0..k)), hw)` holds, with `k` as in O5;
+- `hw` has returned a valid attestation for this session, containing the verifier's fresh nonce;
+- the measured software is in the set of expected proven builds.
+
+How the first node is admitted is **[D5]**, and who may change the set of expected builds is **[D6]**.
+
+**O11. Owner admission (API front end + log).** Let `kc` be the cluster owner's key, fixed for the life of the cluster. At every position in `L`:
+
+- *O11a:* an object whose owner key is not `kc` was created only while a live `OwnerAdmission` named its owner key.
+- *O11b:* each key appears in at most one `OwnerAdmission`, ever. `kc` itself is never admitted as an owner key.
+- *O11c:* an action signed with `kc` changes only objects owned by `kc`. These are only `NodeApproval` and `OwnerAdmission` objects.
+
+O11c follows from O1c and the rules in section 5.2. It means that the cluster owner's key cannot change, delete, connect or enter another owner's pods. It does not yet rule out indirect access through software builds **[D6]**.
+
+## 8. Composition
+
+### 8.1 Interface contracts
+
+Each interface needs one shared specification. The left side guarantees it and the right side may assume it.
+
+| # | Interface | Guarantee | Given by | Used by |
+|---|---|---|---|---|
+| I1 | seL4 → all native components | Memory and capabilities are separated; only channels carry information | P1 | P2–P7, O1–O11 |
+| I2 | VM manager → seL4 | DMA devices cannot break kernel assumptions | P4 | P1 |
+| I3 | VM manager → node agent | A created pod has exactly the requested resources, wiped and unshared | P2, P3 | O5 |
+| I4 | Crypto → core and node agent | Messages are authentic, private, and delivered at most once | O7 | O2, O5, O9 |
+| I5 | API front end → log | Every owner entry was accepted | O1 | O3, O5, O6, O9 |
+| I6 | Log → node agent | Reads include everything committed before the read | O2, O7 | O5, O6, O9 |
+| I7 | Node agent → crypto | Only approved pods are connected | O9 | P5 |
+| I8 | Node admission → every node | Every node holding keys runs the proven software | O10 | O2, O7 |
+
+I1 and I2 refer to each other, as do O7 and O10. The proof must therefore go by induction over the trace: each guarantee up to step `i` may be used only to prove the others at step `i + 1`.
+
+### 8.2 Coverage
+
+| Property in `DESIGN.md` section 1 | Statements | Assumptions |
+|---|---|---|
+| Isolation | P1, P2, P3, P4 | X1–X6; D8 |
+| Control over what is started and connected | O1, O3, O5, O6, O9–O11, P6 | X1–X9; D6 |
+| Confidentiality of secrets and data | P1–P5, P7, O7, O9, O10, O11 | X1–X9; D6, D8 |
+| Consistency of cluster state | O2, O4, O7 | X1–X10; D4 |
+| Liveness of the control core | O3 | X1–X10, plus cooperation of the untrusted parts |
+
+### 8.3 Proof layers
+
+The proofs form layers. Each layer exports a small set of statements, its **basis**, and the layer above may use only that basis.
+
+| Layer | Basis it exports | Built from |
+|---|---|---|
+| L0 Hardware | Model of CPU, memory, SMMU, interrupts and TPM | Assumptions X1–X9 |
+| L1 Kernel | Every kernel call does exactly what the kernel specification says; integrity for each call; CPU and SMMU mappings never include kernel memory | L0; seL4's existing proofs, extended to the SMMU |
+| L2 Separation | P1–P4: a node is a set of separate domains that interact only through the channels in section 3, including confidentiality and pods created at runtime | L1; VM manager |
+| L3 Protected data | P5, P7, O7: private and authentic networks, volumes and node links, for a given table of keys and members; honest attestation | L2; crypto component, VM manager |
+| L4 Cluster state | O1–O4, O11: one history that contains only permitted entries | L3; orchestrator core |
+| L5 Node control | O5, O6, O9, O10, P6: nodes act only as the history allows | L2–L4; node agent, crypto component, admission |
+| L6 End to end | O8: the properties in section 8.2 | L1–L5 |
+
+Rules:
+
+1. **Only the basis is visible.** A proof never uses internal details of a lower layer. A lower layer can then change without affecting the proofs above, as long as its basis stays the same.
+2. **Each basis is one abstract model with theorems about it.** The layer's code is proven to refine that model. From L3 upwards, proofs talk about domains and channels, not about page tables.
+3. **Assumptions are explicit.** A layer lists what it assumes. Each assumption is either in section 9 or proven by a named layer.
+4. **Loops are visible.** Where a lower layer relies on a higher one, the dependency is stated as a parameter and closed in L6 by induction over the trace. There are two: L3 takes the table of keys and members, which L5 fills (O9, O10), and L4 assumes that all replicas run the proven software, which L5 ensures (O10).
+5. **One prover is strongly preferred.** Statements carried between provers by hand are assumptions, not proofs. As seL4's proofs are in Isabelle/HOL, it is the natural choice for L1 and L2. Whether the upper layers can use it too is part of choosing the prover.
+
+The confidentiality proof of D8 is the main result of L2. All statements about secrets in the layers above depend on it.
+
+## 9. Assumptions
+
+| # | Assumption |
+|---|---|
+| X1 | The CPU, memory, SMMU and interrupt controller behave as documented |
+| X2 | Firmware below seL4 does not interfere, and starts the measured software |
+| X3 | seL4's proofs hold for the deployed configuration. Boot code, assembly, and cache and TLB handling are correct |
+| X4 | seL4's functional correctness and integrity proofs can be used for a system that changes at runtime. **To confirm with seL4 proof experts.** Confidentiality is no longer assumed, see P1 and D8 |
+| X5 | Compilers, linkers and proof checkers are correct |
+| X6 | A device reset works as documented, including clearing device memory |
+| X7 | The signature, hash and encryption schemes are secure |
+| X8 | Owners and the cluster owner keep their signing keys safe; the hardware keeps the node's attestation key safe |
+| X9 | Random number generation on the nodes is sound |
+| X10 | At most `f` of `2f + 1` log replicas fail at the same time, and they fail by stopping |
+
+Timing and other side channels are excluded. X10 allows only stopping failures because O10 ensures that every replica runs the proven software.
+
+## 10. Decisions found while writing this
+
+| # | Question | Proposal |
+|---|---|---|
+| D1 | **Outside networks.** A server on the internet does not know the platform's keys, so P5 cannot hold there | **Decided:** P5 covers only platform networks and volumes. The manifest declares outside networks explicitly, and pods protect that traffic themselves, for example with TLS |
+| D2 | **Who may become an owner?** | **Decided:** the cluster owner admits owner keys, but has no access to other owners' pods. Keys are unique and never reissued (O11) |
+| D3 | **Rollback of pod volumes.** The node VM could return an old but genuine block of a pod's disk | **Decided:** the crypto component detects and refuses it (P5e). Flushes become slower because they wait for the log; batching them should be tested in Phase 2 |
+| D4 | **Rollback of the log after a restart** | A quorum of other replicas, since it needs no special hardware. It does not protect a cluster whose replicas all restart together; a TPM counter would |
+| D5 | **First node.** Approvals are stored in the log, but the log needs a node | The cluster owner signs a first configuration with the cluster ID, the first nodes and the expected software. Every owner checks the attestation directly before using the cluster |
+| D6 | **Core updates.** How is a new proven build added to the expected set in O10, and an old one removed? | **Open.** The cluster owner alone must not decide this: with a manipulated build on one node, they could read the pods there, which contradicts D2 |
+| D7 | **Key management.** The creation, distribution and replacement of network and volume keys is not designed yet | Specify it before building the crypto component in Phase 2 |
+| D8 | **Confidentiality between pods.** seL4's theorem does not apply to pods created at runtime | **Decided:** our own proof, stated directly for pods and the channels in section 3. It is the main result of layer L2 (section 8.3) |
+
+## 11. Next steps
+
+1. Settle D4, D5 and D7. D6 stays open for now, but must be settled before the confidentiality and control claims are complete.
+2. Write the abstract models for L1 and L2 (section 8.3) and the exact confidentiality theorem, and confirm X4 with seL4 proof experts.
+3. Review every statement against `DESIGN.md`, ideally with someone who did not write them.
+4. Model the log, O1, O5 and O9 in TLA+ to find design errors early.
+5. Choose the prover, then translate this document.
