@@ -28,7 +28,9 @@ The drawings show the planned design.
 
 Only the green parts have to be proven. The large Linux drivers run in a separate virtual machine, which is treated as hostile.
 
-![Pod VMs and the driver VM run on top of the node agent, VM manager and crypto component, which run on the seL4 microkernel and the hardware](docs/images/node.svg)
+As a later step, **confidential pods** add memory encryption that also protects against the operator of the machine. They depend on additional firmware below seL4. We want to validate that firmware from its open source code: [TF-RMM](https://github.com/TF-RMM/tf-rmm) on Arm, or the [TDX Module](https://github.com/intel/confidential-computing.tdx.tdx-module) on Intel.
+
+![Pod VMs and the driver VM run on top of the node agent, VM manager and crypto component, which run on the seL4 microkernel, the confidential computing firmware planned as a next step, and the hardware](docs/images/node.svg)
 
 ### From a signed request to a running pod
 

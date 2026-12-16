@@ -143,10 +143,11 @@ Responsibilities: create and destroy pod VMs on demand, give each pod disjoint m
 
 **Crypto component (new, required, to be proven).** Runs natively on seL4, below all VMs. Every byte a pod sends to a disk or platform network passes through it before it reaches the node VM, and neither the pod nor the node VM can bypass it. The orchestrator core's traffic takes the same path. It encrypts and authenticates pod network traffic (an IPsec- or WireGuard-style tunnel per pod) and disk blocks, as well as the replicated log's storage and the traffic between nodes. Keys stay inside the component. It also keeps a fingerprint of each volume's current state, so that it can refuse old blocks returned by the node VM. The fingerprint is recorded in the replicated log, so that it survives a restart. It is built on verified crypto libraries (HACL\*, EverCrypt, fiat-crypto or libjade), which come with proofs of correctness and constant-time execution.
 
-**Confidential-VM firmware (next step, for confidential pods).** Confidential pods add memory encryption that also protects against the operator and physical attacks. Two hardware paths are planned:
+**Confidential-VM firmware (next step, for confidential pods).** Confidential pods add memory encryption that also protects against the operator and physical attacks. Three hardware paths are considered:
 
 - **Intel TDX.** The open-source TDX Module runs in SEAM mode, more privileged than seL4. It manages the PAMT (page ownership), Secure EPT (TD page tables) and per-TD keys: about 46k hand-written lines in 1.5 and about 60k in 2.0, plus about 12k lines of generated tables. Because it controls TD page tables, TD pods depend on its correctness, so it must be proven (T1–T7).
-- **AMD SEV-SNP.** seL4 keeps writing the nested page tables; the CPU's Reverse Map Table (RMP) adds a hardware check that each page belongs to at most one guest, and the firmware on AMD's Platform Security Processor (PSP) manages keys, page state and attestation. This fits a proven hypervisor better, because SNP only adds restrictions on top of what seL4 sets up. The PSP firmware is closed source, so it stays trusted rather than proven (A1–A3).
+- **AMD SEV-SNP.** seL4 keeps writing the nested page tables; the CPU's Reverse Map Table (RMP) adds a hardware check that each page belongs to at most one guest, and the firmware on AMD's Platform Security Processor (PSP) manages keys, page state and attestation. This fits a proven hypervisor better, because SNP only adds restrictions on top of what seL4 sets up. AMD published the source of one SEV firmware version in 2023 ([AMD-ASPFW](https://github.com/amd/AMD-ASPFW)), under a restrictive license and without the rest of the PSP firmware. This is not enough to prove what runs on current CPUs, so it stays trusted (A1–A3).
+- **Arm CCA.** This path fits the first platform, AArch64. The Realm Management Monitor (RMM) manages the memory of confidential VMs. Its reference implementation, [TF-RMM](https://github.com/TF-RMM/tf-rmm), is open source (BSD-3-Clause), and Arm has already checked parts of it with formal tools. It would be validated from its source code; the statements still have to be written.
 
 **Root of trust and attestation.** Measured boot with a TPM or Caliptra. Keys are released only to the expected seL4 configuration. For confidential pods, attestation also covers the firmware: on Intel, MRSEAM must match the reproducible build of the proven TDX Module; on AMD, the VCEK-signed SNP report must show the expected launch measurement and firmware version.
 
@@ -156,7 +157,7 @@ Responsibilities: create and destroy pod VMs on demand, give each pod disjoint m
 |---|---|---|
 | Boundary enforced by | seL4 + VM manager | seL4 + VM manager + TDX Module (Intel) or RMP + PSP firmware (AMD) |
 | Protection from physical attacks and the operator | Only with TME-MK enabled | Yes (per-TD key with integrity) |
-| Software in the boundary that is unproven | None, once the VM manager is proven | TDX Module until proven (Intel); PSP firmware, closed (AMD) |
+| Software in the boundary that is unproven | None, once the VM manager is proven | TDX Module until proven (Intel); PSP firmware, source only partly published (AMD) |
 | Status when all project proofs are done | Proven except silicon | Intel: proven except silicon, once T1–T6 are done and the module is attested. AMD: proven except silicon and PSP firmware |
 
 ### 3.5 GPUs
@@ -205,7 +206,7 @@ Intel TDX and AMD SEV-SNP do not exist on AArch64, the first platform. This step
 | # | Statement | Proven by | Status |
 |---|---|---|---|
 | A1 | seL4 still writes the nested page tables; the CPU's RMP additionally gives each page at most one owner guest | seL4 + CPU RMP checks + PSP firmware | seL4 part not proven on x86 today; RMP and PSP firmware trusted |
-| A2 | A guest's memory is encrypted with its own key, which never leaves the PSP | PSP firmware + CPU encryption engine | Trusted, not provable (closed source) |
+| A2 | A guest's memory is encrypted with its own key, which never leaves the PSP | PSP firmware + CPU encryption engine | Trusted, not provable today (source only partly published) |
 | A3 | The SNP attestation report, signed with the chip's VCEK key, states exactly the launch measurement and firmware version | Remote attestation | Check at every pod start (a check, not a proof) |
 
 ### 4.3 Assumptions (never proven)
@@ -425,7 +426,7 @@ The cluster owner signs the admission of each owner key. Only admitted keys can 
 | seL4's proofs do not cover the IOMMU (SMMU) | A compromised node VM could reach any memory through a DMA device; P1–P4 are incomplete | Extend the proofs to the SMMU; until then, list correct SMMU setup as an assumption |
 | I/O performance (every I/O crosses a VM boundary) | Throughput and latency | Shared-memory virtio, batching, dedicated cores |
 | Flawed specification | Proven but wrong | Short readable top-level theorems, design-level analysis, red teaming |
-| Confidential-VM firmware runs below seL4 | Confidential pods depend on firmware: TDX Module unproven until T1–T6; AMD PSP firmware closed | Ship plain-VM pods first; treat confidential pods as "more protected, less proven"; prefer SEV-SNP's add-on checks where proofs are missing |
+| Confidential-VM firmware runs below seL4 | Confidential pods depend on firmware: TDX Module unproven until T1–T6; AMD PSP firmware only partly published | Ship plain-VM pods first; treat confidential pods as "more protected, less proven"; prefer SEV-SNP's add-on checks where proofs are missing |
 | Side channels | Information leakage between pods | Core dedication, time protection |
 | Compromised scheduler or add-ons | Pods delayed or refused | Availability is out of scope; placement checker, signed manifests and attestation keep isolation intact |
 | Stolen owner signing key | Attacker can submit valid manifests | HSM-held keys, multi-party signing for production |
@@ -437,6 +438,6 @@ The cluster owner signs the admission of each owner key. Only admitted keys can 
 - How are core updates (seL4 and the proven components) approved? The cluster owner alone cannot decide, because a manipulated version could read the pods on its node (`SPEC.md`, D6).
 - Which freshness check for the log: replica quorum, TPM counter or both?
 - Are GPU nodes part of the first release, or served by Confidential Containers in the interim?
-- Which confidential path: Arm CCA on the first platform, or an x86 version with Intel TDX (open, provable firmware) or AMD SEV-SNP (seL4 keeps the page tables, closed firmware)?
+- Which confidential path: Arm CCA on the first platform, or an x86 version with Intel TDX (open, provable firmware) or AMD SEV-SNP (seL4 keeps the page tables, firmware only partly published)?
 - Which Kubernetes API subset is needed first (Pods and Deployments only, or also Services, Jobs, StatefulSets)?
 - Which prover for new components: Verus, Dafny, or Rust in Isabelle/HOL with AutoCorrode (the same prover as seL4)?
