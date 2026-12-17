@@ -43,7 +43,7 @@ From Phase 2 on, the VM manager runs directly on seL4. Should it use the non-MCS
 
 **Status:** open. **Help wanted from:** anyone with experience in verified boot or binary verification.
 
-Boot code, assembly, cache and TLB handling, and the compiler are assumed correct. Which of these can be reduced for our platform, and how?
+Boot code, assembly, cache and TLB handling are assumed correct. Which of these can be reduced for our platform, and how? The compiler is a separate problem, OP17.
 
 ## B. Design decisions
 
@@ -112,6 +112,17 @@ We plan to model the log and the most important approval rules (O1, O5, O9) in T
 **Status:** always open. **Help wanted from:** everyone.
 
 A proof only shows that the code matches the specification. If a statement in [SPEC.md](SPEC.md) is too weak, or an attack is not covered by any statement, the proofs will not catch it. Every review helps, especially from people who did not write the statements.
+
+### OP17. Trusting the compiler
+
+**Status:** open; assumed for now (assumption X5 in [SPEC.md](SPEC.md) section 9). **Help wanted from:** people who have worked on binary verification or verified compilers.
+
+The proofs cover source code, but the machine runs the compiled binary. No Rust compiler is formally verified: certified toolchains such as Ferrocene are qualified by testing for safety standards, not proven, and rustc's backend, LLVM, is not verified either. seL4 itself is compiled with an unverified C compiler. Two ways to shrink this assumption:
+
+1. **Check each binary instead of the compiler** (translation validation): prove for every build that the machine code does what the source says. seL4 does this on some platforms, but not yet on AArch64. Doing it for AArch64 would cover seL4 and our own components.
+2. **Use a verified compiler for the smallest, most critical parts,** for example CompCert for C, or CakeML for code generated from Isabelle/HOL.
+
+Which way fits which component, and how much work is each?
 
 ## E. Scope
 
