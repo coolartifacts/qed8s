@@ -1,0 +1,119 @@
+# Open problems
+
+These are the questions qed8s cannot answer yet. Each one blocks or weakens part of the goal, and many need knowledge we don't have. If you can help with one, say so in the [forum](https://github.com/coolartifacts/qed8s/discussions) and name its number, for example "OP3".
+
+Each problem keeps its original ID from the other documents in brackets, for example (G5) or (D4).
+
+**Status:** *open* means nobody is working on it yet. *Direction chosen* means we know the approach, but the work has not started.
+
+## A. Proof foundations: seL4
+
+### OP1. Confidentiality between pods created at runtime (G5, D8)
+
+**Status:** direction chosen: our own proof. **Help wanted from:** seL4 proof experts.
+
+seL4's confidentiality theorem assumes a fixed system. qed8s creates and deletes pods while running, so we plan our own theorem on top of seL4's functional correctness. Details are in [platform coverage, G5](platform-coverage.md#g5-the-confidentiality-proof-does-not-fit-qed8s). Before we start, we would like experts to check our reading of the existing proofs:
+
+1. Does the infoflow theorem rule out such a system, because it assumes one fixed policy and `domain_sep_inv False`, which also keeps the virtual timer and vGIC maintenance interrupts inactive?
+2. If a component shares memory in both directions with all VMs, do the rules of `subjectReads` connect all VMs, so that the theorem says nothing about separation between them? Is there a better way to model such a component?
+3. Can `call_kernel_integrity` be applied call by call, with a policy that changes whenever the VM manager creates or destroys a VM?
+4. Which parts of the infoflow proof would you reuse for a new confidentiality theorem?
+5. Is anyone working on confidentiality for dynamic systems?
+
+### OP2. Device memory access through the SMMU (G1)
+
+**Status:** direction chosen: extend the proofs to the SMMU. **Help wanted from:** seL4 kernel and proof developers, Arm SMMUv3 experts.
+
+The driver VM is untrusted. Without a proven IOMMU, it could use a DMA device to read or overwrite any memory, including the kernel's. This blocks the main claim for every pod. Open points: the current state of SMMU code for seL4, and whether anyone is already working on proofs for it.
+
+### OP3. Multicore (G2)
+
+**Status:** open; one core per node for the first release. **Help wanted from:** people following the seL4 multikernel work.
+
+Multicore seL4 is not verified. The planned multikernel gives each core its own kernel and memory. Can one pod VM span several kernel instances, or is each pod limited to one core?
+
+### OP4. Kernel configuration for a dynamic system (G3)
+
+**Status:** open. **Help wanted from:** seL4 developers.
+
+From Phase 2 on, the VM manager runs directly on seL4. Should it use the non-MCS kernel, which is proven today, or MCS, which controls CPU time better but whose integrity and confidentiality proofs on AArch64 have no date yet?
+
+### OP5. Trusted kernel parts (platform coverage, "Other gaps")
+
+**Status:** open. **Help wanted from:** anyone with experience in verified boot or binary verification.
+
+Boot code, assembly, cache and TLB handling, and the compiler are assumed correct. Which of these can be reduced for our platform, and how?
+
+## B. Design decisions
+
+### OP6. Rollback of the log after a restart (D4)
+
+**Status:** open. **Help wanted from:** distributed systems experts.
+
+A replica that restarts could be given an old copy of the log. A quorum of other replicas needs no special hardware, but does not help if all replicas restart together. A hardware counter (TPM) would. Which one, or both?
+
+### OP7. Starting the first node (D5)
+
+**Status:** proposal in `SPEC.md`. **Help wanted from:** reviewers.
+
+Approvals are stored in the log, but the log needs a node to run on. The proposal: the cluster owner signs a first configuration, and every owner checks the attestation before using the cluster. Is anything missing?
+
+### OP8. Updating the proven core (D6)
+
+**Status:** open. **Help wanted from:** anyone who has thought about update approval in high-assurance systems.
+
+How is a new proven version of seL4 and our components approved, and an old one retired? The cluster owner alone must not decide: a manipulated version on one node could read the pods there.
+
+### OP9. Key management for networks and volumes (D7)
+
+**Status:** open; needed before Phase 2. **Help wanted from:** cryptographers and protocol designers.
+
+How are the keys of platform networks and volumes created, distributed and replaced, so that only approved pods ever use them?
+
+## C. Platform
+
+### OP10. Path to confidential pods
+
+**Status:** open; Arm CCA preferred. **Help wanted from:** Arm CCA and TF-RMM developers.
+
+Confidential pods also protect against the operator of the machine. On AArch64 this means Arm CCA, whose firmware, [TF-RMM](https://github.com/TF-RMM/tf-rmm), is open source. The statements to prove for it still have to be written. The alternative is an x86 version with Intel TDX, whose kernel proofs do not cover virtualization today.
+
+### OP11. A server to run on (G4)
+
+**Status:** open. **Help wanted from:** people who have ported seL4.
+
+seL4 is verified on development boards, not on Arm servers. What would a port to bare metal AWS Graviton involve, including the SMMU and measured boot?
+
+### OP12. Performance
+
+**Status:** to measure from Phase 2. **Help wanted from:** virtio and VMM developers.
+
+Every disk and network access crosses at least two VM boundaries and is encrypted. How close can it get to ordinary VMs?
+
+## D. Method and tools
+
+### OP13. Which prover for our own components
+
+**Status:** open. **Help wanted from:** people who have used Verus, Dafny or Isabelle/HOL with Rust.
+
+The new components must connect to seL4's proofs, which are written in Isabelle/HOL. Candidates: Verus, Dafny, or Rust in Isabelle/HOL with AutoCorrode. What makes the connection simplest?
+
+### OP14. Finding design errors before proving
+
+**Status:** planned. **Help wanted from:** TLA+ users.
+
+We plan to model the log and the most important approval rules (O1, O5, O9) in TLA+, to find design errors early.
+
+### OP15. Is the specification right?
+
+**Status:** always open. **Help wanted from:** everyone.
+
+A proof only shows that the code matches the specification. If a statement in [SPEC.md](SPEC.md) is too weak, or an attack is not covered by any statement, the proofs will not catch it. Every review helps, especially from people who did not write the statements.
+
+## E. Scope
+
+### OP16. Which part of the Kubernetes API comes first
+
+**Status:** open. **Help wanted from:** people who run Kubernetes in production.
+
+Pods and Deployments only, or also Services, Jobs and StatefulSets? Which features do real workloads need?

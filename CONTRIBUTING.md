@@ -4,6 +4,8 @@ Thank you for taking a look. The project is at the design stage, so review matte
 
 ## What helps most
 
+- **Working on an open problem:** see [docs/OPEN-PROBLEMS.md](docs/OPEN-PROBLEMS.md).
+
 - **Errors in the specification:** a statement that is wrong, too weak, or impossible to prove.
 - **Missing attacks:** something an attacker in the threat model could do that no statement rules out.
 - **Experience with seL4 proofs:** what can be reused, and what will be harder than we think.

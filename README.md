@@ -61,13 +61,13 @@ Each layer exports a few statements. The layer above may use only those, never i
 - **Hardware and firmware:** we assume that they work as documented.
 - **Harmless pods:** a pod may contain malicious software, and can attack whatever its owner lets it connect to.
 
-## Hard open problems
+## Hardest open problems
 
 1. **Device memory access (DMA).** seL4's proofs do not cover the IOMMU. Until that is closed, a compromised driver VM could get around the isolation.
 2. **Confidentiality with pods created at runtime.** seL4's confidentiality proof covers static systems, so we need our own.
 3. **Multicore.** seL4's verified configurations do not cover multicore, so we start with one core per node.
 
-Section 10 of the [specification](docs/SPEC.md) lists the design decisions, including those still open.
+All open questions, and who could help with them, are listed in **[Open problems](docs/OPEN-PROBLEMS.md)**.
 
 ## Documents
 
@@ -75,6 +75,7 @@ Section 10 of the [specification](docs/SPEC.md) lists the design decisions, incl
 |---|---|
 | [Design](docs/DESIGN.md) | Architecture, threat model, statements to prove, scope and phases |
 | [Specification](docs/SPEC.md) | First precise version of every statement, and how the proofs build on each other |
+| [Open problems](docs/OPEN-PROBLEMS.md) | What is still unsolved, and where we need help |
 | [Platform coverage](docs/platform-coverage.md) | Which existing seL4 proofs we can use, where the gaps are, and a comparison with the AWS Nitro Isolation Engine |
 
 ## Roadmap
@@ -99,7 +100,7 @@ We are looking for people who would like to build this with us. Experience in an
 - **Distributed systems:** consensus, orchestration, Kubernetes
 - **Security:** cryptographic protocols, attestation, attacking designs like this one
 
-At this stage, the most useful contribution is criticism: a wrong assumption, a statement that says less than it seems to, or an attack we missed. You don't need to be an expert to ask a good question.
+Pick a problem from [Open problems](docs/OPEN-PROBLEMS.md), or start with criticism: a wrong assumption, a statement that says less than it seems to, or an attack we missed. You don't need to be an expert to ask a good question.
 
 - **Questions, ideas and introductions:** [forum](https://github.com/coolartifacts/qed8s/discussions)
 - **Concrete errors:** [issues](https://github.com/coolartifacts/qed8s/issues)
