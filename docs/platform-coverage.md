@@ -41,7 +41,9 @@ Source: [S1]. The IOMMU and boot exclusions apply to all verified configurations
 - None of the verified configurations takes device address translation into account [S1].
 - The proofs assume that DMA devices are absent or do not misbehave. Otherwise, their drivers must be verified too [S2].
 - qed8s does the opposite: the node VM and its drivers are untrusted. Without a proven IOMMU, a compromised node VM could use a device to read or overwrite any memory, including the kernel's. **This affects every pod, not only GPU passthrough.**
-- The configuration page describes the Arm SMMU option only for the Tegra TK1 [S3]. A 2023 summit talk describes an SMMUv3 port by a third party [S7]. I found no evidence that it was merged.
+- The kernel contains a driver for the Arm SMMU-500 (SMMUv2), with capabilities for device streams and their address spaces [S18]. It can only be enabled for one AArch64 board, the NVIDIA Jetson TX2. There is no SMMUv3 driver, which server processors use. A 2023 summit talk describes an SMMUv3 port by a third party [S7]. I found no evidence that it was merged.
+- **The proofs do not include the SMMU.** The AArch64 proof model contains only placeholders for it, for example "TODO AARCH64: add SMMU" [S19].
+- Our candidate board's processor, the Zynq UltraScale+, also has an SMMU-500 [S20]. The existing driver may therefore fit it with little porting. So the work for qed8s is mainly the proof, not the driver.
 - The roadmap has no IOMMU or SMMU item [S4], so qed8s should plan to do this work itself.
 
 Options:
@@ -79,6 +81,16 @@ Checked on 16 December 2026 in the proof sources [S16] and the original paper [S
 4. **Shared components merge the pods.** The policy rules are transitive: whoever reads memory that another subject writes may also learn what that subject can read. I applied the shared-memory rules to our design. With a crypto component or node VM that exchanges data with all pods in both directions, the policy allows every pod to learn about every other pod. The theorem would still be true, but would say nothing about separation between pods. A separate crypto component per pod does not help while the node VM is shared.
 
 Reasons 1 to 3 are conditions stated in the sources. Reason 4 and the assessment below are my own analysis and should be confirmed by seL4 proof experts.
+
+**Why interrupts are excluded, and a possible replacement.** An interrupt arrives from outside at any moment. If pod A's interrupt arrives while pod B runs, the kernel may stop one of B's longer kernel operations and continue it later, which B could notice. Proving that B learns nothing would need a model of who owns which interrupt and when it can arrive, so the 2013 proof allows only the kernel's own timer. This explanation is my reading of the paper [S17] and the kernel code.
+
+The kernel code suggests that virtual machines already behave in a narrower way [S18]: a VM's virtual timer is switched off whenever the kernel switches away from that VM, its interrupt is delivered only to the running VM's own VMM, and maintenance interrupts are ignored when no VM is active. The functional proof models the virtual timer interrupt [S19]. Our own confidentiality proof could therefore replace "no interrupts" with **"only interrupts of the VM that is running"**, and prove that:
+
+1. the kernel switches a VM's timer off on every switch away from it;
+2. handling the interrupt changes only the running pod and its own VMM;
+3. the VM manager keeps each VMM with its own VM (P2).
+
+Device interrupts of the node VM remain. They arrive at any time, also while a pod runs. Either the node VM polls, or we show that they add no new flow between pods: the node VM can already influence pods through virtio, it sees only ciphertext, and timing is out of scope. We prefer the second option. This argument is our own and should be confirmed by seL4 proof experts.
 
 **What can still be used:**
 
@@ -180,7 +192,7 @@ The sources read do not say whether DMA and the SMMU are covered, what is assume
 
 1. **Answered, see G5:** seL4's confidentiality theorem does not apply to pods created at runtime. This is a limit of what is proven, not a known weakness in seL4. Still to confirm with seL4 proof experts: reason 4, the use of the integrity theorem, and which parts of the confidentiality proof can be reused.
 2. Can one pod use several cores in the multikernel design?
-3. What is the current state of SMMU code in seL4, and which versions does it support?
+3. **Answered, see G1:** seL4 has an SMMUv2 driver, enabled only for the Jetson TX2 and not covered by the proofs. Still to check: whether it works on the ZCU102 as it is.
 4. Will the integrity and confidentiality proofs be extended to MCS on AArch64, and when?
 5. What would a port to bare metal Graviton involve, including SMMU and measured boot?
 6. Can AutoCorrode be used for the VM manager and node agent, and combined with the seL4 proofs?
@@ -218,3 +230,6 @@ Read on 16 December 2026. The seL4 pages show no last-updated date. S7, S10 and 
 - [S15] [AWS Compute Blog on the Nitro Isolation Engine](https://aws.amazon.com/blogs/compute/aws-nitro-isolation-engine-formally-verifying-the-hypervisor-in-the-aws-nitro-system/)
 - [S16] [seL4 proof sources, `proof/infoflow` and `proof/access-control`](https://github.com/seL4/l4v/tree/77d40fe8fefeea7b343b350b07a2133dcbb551f4/proof), version of 16 December 2026
 - [S17] [seL4: from General Purpose to a Proof of Information Flow Enforcement (2013)](https://sel4.systems/Research/pdfs/sel4-from-general-purpose-to-proof-information-flow-enforcement.pdf)
+- [S18] seL4 kernel source, version of 17 December 2026: [SMMUv2 driver](https://github.com/seL4/seL4/blob/6afa59fbcddffdb7029ab5559c10a0cad5caaa74/src/drivers/smmu/smmuv2.c), [configuration](https://github.com/seL4/seL4/blob/6afa59fbcddffdb7029ab5559c10a0cad5caaa74/src/arch/arm/config.cmake), [VCPU code](https://github.com/seL4/seL4/blob/6afa59fbcddffdb7029ab5559c10a0cad5caaa74/src/arch/arm/object/vcpu.c)
+- [S19] seL4 proof model for AArch64, version of 17 December 2026: [SMMU placeholders](https://github.com/seL4/l4v/blob/77d40fe8fefeea7b343b350b07a2133dcbb551f4/spec/haskell/src/SEL4/Kernel/VSpace/AARCH64.hs), [virtual timer interrupt](https://github.com/seL4/l4v/blob/77d40fe8fefeea7b343b350b07a2133dcbb551f4/spec/machine/AARCH64/Platform.thy)
+- [S20] [AMD Zynq UltraScale+ register reference (UG1087), SMMU-500 registers](https://docs.amd.com/r/en-US/ug1087-zynq-ultrascale-registers/SMMU_CB7_SCTLR-SMMU500-Register)

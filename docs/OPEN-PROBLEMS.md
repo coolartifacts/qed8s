@@ -19,12 +19,13 @@ seL4's confidentiality theorem assumes a fixed system. qed8s creates and deletes
 3. Can `call_kernel_integrity` be applied call by call, with a policy that changes whenever the VM manager creates or destroys a VM?
 4. Which parts of the infoflow proof would you reuse for a new confidentiality theorem?
 5. Is anyone working on confidentiality for dynamic systems?
+6. seL4's theorem allows no interrupts except the kernel's timer. The kernel code suggests that a VM's virtual timer only fires while that VM runs, and is delivered only to its own VMM. Is "only interrupts of the running VM" a sound replacement for this condition? And can device interrupts of the driver VM be allowed, since that VM already influences pods through virtio and sees only ciphertext? Our reasoning is in [platform coverage, G5](platform-coverage.md#g5-the-confidentiality-proof-does-not-fit-qed8s).
 
 ### OP2. Device memory access through the SMMU (G1)
 
 **Status:** direction chosen: extend the proofs to the SMMU. **Help wanted from:** seL4 kernel and proof developers, Arm SMMUv3 experts.
 
-The driver VM is untrusted. Without a proven IOMMU, it could use a DMA device to read or overwrite any memory, including the kernel's. This blocks the main claim for every pod. Open points: the current state of SMMU code for seL4, and whether anyone is already working on proofs for it.
+The driver VM is untrusted. Without a proven IOMMU, it could use a DMA device to read or overwrite any memory, including the kernel's. This blocks the main claim for every pod. seL4 already has a driver for the SMMU-500 (SMMUv2), enabled only for the NVIDIA Jetson TX2, and the proofs do not include it. Our candidate board, the ZCU102, has the same SMMU type. So the main work is the proof. Open points: does the driver work on the ZCU102, how should the SMMU be modelled in the proofs, and is anyone already working on this? Servers use SMMUv3, for which seL4 has no driver yet.
 
 ### OP3. Multicore (G2)
 
