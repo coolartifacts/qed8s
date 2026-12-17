@@ -283,7 +283,7 @@ O8 makes the proof chain end to end: **owner signature → API front end → log
 
 **Full coverage (O8).** Proofs made in different tools (Isabelle/HOL for seL4; Verus or Dafny for new components) do not combine automatically. Each interface therefore gets one shared specification, used as the guarantee on one side and the assumption on the other. A coverage table maps every property in section 1 to its statements, and every assumption to either another proof or section 4.3. Any step between tools that is not machine-checked must be listed as an assumption.
 
-**Layers.** The proofs are built in layers: hardware model, kernel, separation, protected data, cluster state, node control, end to end. Each layer exports a small set of statements, and the layer above uses only those (`SPEC.md` section 8.3).
+**Layers.** The proofs are built in layers: hardware model, kernel, separation, protected data, cluster state, node control, end to end. Each layer exports a minimal, self-contained set of statements, and the layer above uses only those. So each layer may use its own prover (`SPEC.md` section 8.3).
 
 **Encryption alone does not stop rollback.** The node VM could return an old but correctly encrypted copy of the log. O7 therefore also needs a freshness check, such as comparing with a quorum of replicas at restart or a TPM monotonic counter.
 
@@ -440,4 +440,4 @@ The cluster owner signs the admission of each owner key. Only admitted keys can 
 - Are GPU nodes part of the first release, or served by Confidential Containers in the interim?
 - Which confidential path: Arm CCA on the first platform, or an x86 version with Intel TDX (open, provable firmware) or AMD SEV-SNP (seL4 keeps the page tables, firmware only partly published)?
 - Which Kubernetes API subset is needed first (Pods and Deployments only, or also Services, Jobs, StatefulSets)?
-- Which prover for new components: Verus, Dafny, or Rust in Isabelle/HOL with AutoCorrode (the same prover as seL4)?
+- Which prover for each layer above seL4: Verus, Dafny, Lean, or Rust in Isabelle/HOL with AutoCorrode (the same prover as seL4)?

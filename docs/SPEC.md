@@ -296,9 +296,10 @@ Rules:
 
 1. **Only the basis is visible.** A proof never uses internal details of a lower layer. A lower layer can then change without affecting the proofs above, as long as its basis stays the same.
 2. **Each basis is one abstract model with theorems about it.** The layer's code is proven to refine that model. From L3 upwards, proofs talk about domains and channels, not about page tables.
-3. **Assumptions are explicit.** A layer lists what it assumes. Each assumption is either in section 9 or proven by a named layer.
-4. **Loops are visible.** Where a lower layer relies on a higher one, the dependency is stated as a parameter and closed in L6 by induction over the trace. There are two: L3 takes the table of keys and members, which L5 fills (O9, O10), and L4 assumes that all replicas run the proven software, which L5 ensures (O10).
-5. **One prover is strongly preferred.** Statements carried between provers by hand are assumptions, not proofs. As seL4's proofs are in Isabelle/HOL, it is the natural choice for L1 and L2. Whether the upper layers can use it too is part of choosing the prover.
+3. **Each basis is minimal and self-contained.** It contains only what the layers above need, and it defines every term it uses, such as state, pod, channel or key, without referring to anything else. A smaller basis is easier to check and to carry to another tool, and leaves the layer below more freedom to change.
+4. **Assumptions are explicit.** A layer lists what it assumes. Each assumption is either in section 9 or proven by a named layer.
+5. **Loops are visible.** Where a lower layer relies on a higher one, the dependency is stated as a parameter and closed in L6 by induction over the trace. There are two: L3 takes the table of keys and members, which L5 fills (O9, O10), and L4 assumes that all replicas run the proven software, which L5 ensures (O10).
+6. **Each layer may use its own prover.** Because a layer sees only the basis below it, the tool can be chosen per layer. Where a basis is written down again in another tool, that copy is an assumption, not a proof: it is listed in section 9 and checked by a person, statement by statement. Rule 3 keeps these copies short. L1 and L2 stay in Isabelle/HOL, because seL4's proofs and its large kernel model are there. For L3 to L6, whose bases are small, the choice is open.
 
 The confidentiality proof of D8 is the main result of L2. All statements about secrets in the layers above depend on it.
 

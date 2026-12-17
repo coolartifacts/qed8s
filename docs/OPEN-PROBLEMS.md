@@ -97,7 +97,9 @@ Every disk and network access crosses at least two VM boundaries and is encrypte
 
 **Status:** open. **Help wanted from:** people who have used Verus, Dafny or Isabelle/HOL with Rust.
 
-The new components must connect to seL4's proofs, which are written in Isabelle/HOL. Candidates: Verus, Dafny, or Rust in Isabelle/HOL with AutoCorrode. What makes the connection simplest?
+The proofs are built in layers, and each layer may use its own prover ([SPEC.md](SPEC.md) section 8.3). The layers directly on seL4 stay in Isabelle/HOL, because seL4's proofs are there. For the upper layers, candidates are Verus, Dafny, Lean, or Rust in Isabelle/HOL with AutoCorrode. Which tool fits which layer best?
+
+The condition: what a layer exports to the next must be minimal and self-contained. Where it is written down again in another tool, a person checks that both versions say the same. How can this check be kept small, or even automated?
 
 ### OP14. Finding design errors before proving
 
