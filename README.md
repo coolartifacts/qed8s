@@ -75,6 +75,7 @@ All open questions, and who could help with them, are listed in **[Open problems
 |---|---|
 | [Design](docs/DESIGN.md) | Architecture, threat model, statements to prove, scope and phases |
 | [Specification](docs/SPEC.md) | First precise version of every statement, and how the proofs build on each other |
+| [Design proofs](docs/DESIGN-PROOFS.md) | What is proven about the control plane so far, in plain words with drawings ([formal version](docs/DESIGN-PROOFS-FORMAL.md), [Isabelle theories](proofs/)) |
 | [Open problems](docs/OPEN-PROBLEMS.md) | What is still unsolved, and where we need help |
 | [Platform coverage](docs/platform-coverage.md) | Which existing seL4 proofs we can use, where the gaps are, and a comparison with the AWS Nitro Isolation Engine |
 

@@ -2,7 +2,7 @@
 
 *Draft 0.1, 16 December 2026. Not yet reviewed. Phase 0 deliverable, see `DESIGN.md` section 6.3.*
 
-This document gives first precise versions of P1–P7 and O1–O11. It is written in plain mathematics, so that it can be reviewed before a prover is chosen. Nothing here has been machine-checked.
+This document gives first precise versions of P1–P7 and O1–O11. It is written in plain mathematics, so that it can be reviewed before a prover is chosen. The control-plane part (sections 5 and 7: O1, O3 safety, O4, O5, O6, O9, O10, O11 and P6) has since been proven in Isabelle on a model of these rules, for any number of owners, objects and nodes; see `DESIGN-PROOFS.md`. The rest is not yet machine-checked.
 
 It covers plain-VM pods on AArch64 with one core per node. Confidential pods (T1–T7, A1–A3) are not included.
 
@@ -83,7 +83,7 @@ Three kinds of approval are objects as well:
 
 - `UseApproval { resource, target }`, where the resource is a network or a volume and the target is a pod or a Deployment. Its owner must be the resource's owner.
 - `NodeApproval { hardwareKey }`. Its owner must be the cluster owner.
-- `OwnerAdmission { admittedKey }`. Its owner must be the cluster owner, and `admittedKey` must never have appeared in an earlier `OwnerAdmission`, live or deleted.
+- `OwnerAdmission { admittedKey }`. Its owner must be the cluster owner, `admittedKey` must never have appeared in an earlier `OwnerAdmission`, live or deleted, and `admittedKey` is not the cluster owner's key (**D10**).
 
 Withdrawing an approval means deleting that object. Approvals cannot be updated, only deleted and replaced.
 
@@ -103,7 +103,7 @@ Action = { cluster, op, objId, version, actionId, content }     op ∈ {create, 
 | `op` | Key `k` | Further conditions |
 |---|---|---|
 | `create` | `a.content.ownerKey` | `a.objId ∉ dom(S.obj)`. For `UseApproval`, `k` is the key of the resource's owner. For `NodeApproval` and `OwnerAdmission`, `k` is the cluster owner's key. For `UseApproval` and all other objects, a live `OwnerAdmission` names `k` |
-| `update` | `S.obj[a.objId].ownerKey` | Object is live; `a.version` is its current version; the owner key stays the same and is still admitted |
+| `update` | `S.obj[a.objId].ownerKey` | Object is live; `a.version` is its current version; the kind of the object and the owner key stay the same, and the key is still admitted (**D10**) |
 | `delete` | `S.obj[a.objId].ownerKey` | Object is live; `a.version` is its current version |
 | `exec`, `logs`, `debug` | Owner key of the pod | Pod is live; the action names one pod instance |
 
@@ -117,6 +117,7 @@ The log `L` is a sequence of entries. `state(L)` is the result of applying its e
 - `Retire(p)`: a controller ends an instance;
 - `Started(p, n)`: the node agent of node `n` starts instance `p`. The log accepts this entry only if `desired(S, n, p, spec)` holds in the state at its position and no earlier `Started` entry names `p`; otherwise it refuses it;
 - `Connected(p, r, n)`: the node agent of node `n` connects instance `p` to network or volume `r`. The log accepts this entry only if `joined(S, p, r)` holds in the state at its position; otherwise it refuses it;
+- `Admitted(hw, s)`: machine `hw` is admitted for boot session `s`. The log accepts this entry only if `admitted(S, hw)` holds in the state at its position and no earlier `Admitted` entry names session `s`; otherwise it refuses it (**D10**);
 - `Volume(v, n, fingerprint)`: the crypto component of node `n` records the state of volume `v`, or attaches or detaches it.
 
 Each start of a pod uses a new instance ID. A restarted pod is therefore a new instance, and an exec request for the old one does not apply to it. An instance ID is started at most once, so a second `Started` entry for it is refused.
@@ -239,9 +240,11 @@ As for starts (O5, D9), the check and the entry are one step of the log, so a po
 
 **O10. Node admission (API front end + crypto component + attestation).** Cluster keys, log data or pods are given to machine `hw` in a boot session only if:
 
-- `admitted(state(L[0..k)), hw)` holds, where `k` includes every entry committed before the check began;
+- `L[k] = Admitted(hw, s)` was accepted for this session `s`, so `admitted(state(L[0..k)), hw)` holds, and the keys are given only after `L[k]` is committed;
 - `hw` has returned a valid attestation for this session, containing the verifier's fresh nonce;
 - the measured software is in the set of expected proven builds.
+
+As for starts and connects (D9), the check and the entry are one step of the log, so a withdrawal of the machine's `NodeApproval` committed before `L[k]` makes `Admitted` fail (**D10**).
 
 How the first node is admitted is **[D5]**, and who may change the set of expected builds is **[D6]**.
 
@@ -338,6 +341,7 @@ Timing and other side channels are excluded. X10 allows only stopping failures b
 | D7 | **Key management.** The creation, distribution and replacement of network and volume keys is not designed yet | Specify it before building the crypto component in Phase 2 |
 | D8 | **Confidentiality between pods.** seL4's theorem does not apply to pods created at runtime | **Decided:** our own proof, stated directly for pods and the channels in section 3. It is the main result of layer L2 (section 8.3) |
 | D9 | **Start or connect after a delete or withdrawal.** If the node agent reads the log, checks, and starts later, a delete or change committed in between does not stop the start. A model check of the pod life cycle found this race | **Decided:** a start is a conditional log entry `Started(p, n)`, accepted only if the instance is still desired (O5). A model check of reconnects found the same race; since then a connect is a conditional entry `Connected(p, r, n)` as well (O9) |
+| D10 | **Rules found missing by the design proofs.** (a) The text did not say that an update keeps the kind of an object: an owner could turn its own pod into a `UseApproval` for another owner's network, or into an `OwnerAdmission` for a key of its choice. (b) Nothing stopped the cluster owner from admitting its own key, and then owning and entering pods. (c) Node admission (O10) was still a check followed by a later act, the race that D9 closed for starts and connects. Isabelle confirmed concrete attack logs for (a) and (b) (`proofs/Attacks.thy`) | **Decided:** an update keeps the kind of the object (section 5.2); an `OwnerAdmission` may not name the cluster owner's key (section 5.1); node admission is a conditional log entry `Admitted(hw, s)` (section 5.3, O10). With these rules the control-plane statements are proven (`DESIGN-PROOFS.md`) |
 
 ## 11. Next steps
 
