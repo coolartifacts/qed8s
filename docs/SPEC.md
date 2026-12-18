@@ -115,9 +115,10 @@ The log `L` is a sequence of entries. `state(L)` is the result of applying its e
 - `Instance(p, source, spec)`: pod instance `p` is created from a live Pod or Deployment;
 - `Place(p, n)`: instance `p` is assigned to node `n`;
 - `Retire(p)`: a controller ends an instance;
+- `Started(p, n)`: the node agent of node `n` starts instance `p`. The log accepts this entry only if `desired(S, n, p, spec)` holds in the state at its position and no earlier `Started` entry names `p`; otherwise it refuses it;
 - `Volume(v, n, fingerprint)`: the crypto component of node `n` records the state of volume `v`, or attaches or detaches it.
 
-Each start of a pod uses a new instance ID. A restarted pod is therefore a new instance, and an exec request for the old one does not apply to it.
+Each start of a pod uses a new instance ID. A restarted pod is therefore a new instance, and an exec request for the old one does not apply to it. An instance ID is started at most once, so a second `Started` entry for it is refused.
 
 Helper definitions on a state `S`:
 
@@ -213,11 +214,13 @@ Consequences, to be proven from O1:
 
 **O5. Only committed pods (node agent).** For every event `start(n, p, spec)` there is a position `k` such that:
 
-- `desired(state(L[0..k)), n, p, spec)` holds;
-- `k` includes every entry committed before the node agent began its check for this start;
+- `L[k] = Started(p, n)` was accepted, so `desired(state(L[0..k)), n, p, spec)` holds;
+- the event happens after `L[k]` is committed;
 - the pod receives exactly the resources, volumes, devices and secret references in `spec`, and no undeclared network or channel.
 
 "Exactly the committed pods" in `DESIGN.md` means that no other pod is started. Whether a committed pod does start depends on availability and is not claimed.
+
+Because the check and the entry are one step of the log, no pod starts after the deletion or a change of its source was committed: such an entry before `L[k]` makes `Started` fail, and one after it can only end the running pod (**D9**).
 
 **O6. Logged before use.** Before every `deliver(n, p, r)` event, the entry for `r` is already committed. P6 and O6 share one check in the node agent.
 
@@ -229,13 +232,13 @@ Consequences, to be proven from O1:
 
 **O8. End to end.** Under the assumptions in section 9, every trace of the whole cluster satisfies the five properties in section 8. The proof uses the interface contracts below.
 
-**O9. Use of networks and volumes (API front end + node agent + crypto component).** For every event `connect(n, p, r)`, where `r` is a platform network or a volume, there is a position `k`, as in O5, with `joined(state(L[0..k)), p, r)`. The keys of `r` are used for `p`'s data only between `connect` and `disconnect`.
+**O9. Use of networks and volumes (API front end + node agent + crypto component).** For every event `connect(n, p, r)`, where `r` is a platform network or a volume, there is a position `k` that includes every entry committed before the node agent began its check for this connect, with `joined(state(L[0..k)), p, r)`. The keys of `r` are used for `p`'s data only between `connect` and `disconnect`.
 
 Since `k` includes every entry committed before the check began, a pod cannot be connected again after a withdrawal without a new approval. A check already running when the withdrawal is committed may still complete. How quickly a running pod is disconnected is not claimed.
 
 **O10. Node admission (API front end + crypto component + attestation).** Cluster keys, log data or pods are given to machine `hw` in a boot session only if:
 
-- `admitted(state(L[0..k)), hw)` holds, with `k` as in O5;
+- `admitted(state(L[0..k)), hw)` holds, with `k` as in O9;
 - `hw` has returned a valid attestation for this session, containing the verifier's fresh nonce;
 - the measured software is in the set of expected proven builds.
 
@@ -262,7 +265,7 @@ Each interface needs one shared specification. The left side guarantees it and t
 | I3 | VM manager → node agent | A created pod has exactly the requested resources, wiped and unshared | P2, P3 | O5 |
 | I4 | Crypto → core and node agent | Messages are authentic, private, and delivered at most once | O7 | O2, O5, O9 |
 | I5 | API front end → log | Every owner entry was accepted | O1 | O3, O5, O6, O9 |
-| I6 | Log → node agent | Reads include everything committed before the read | O2, O7 | O5, O6, O9 |
+| I6 | Log → node agent | Reads include everything committed before the read; a conditional entry such as `Started` is checked and appended in one step | O2, O7 | O5, O6, O9 |
 | I7 | Node agent → crypto | Only approved pods are connected | O9 | P5 |
 | I8 | Node admission → every node | Every node holding keys runs the proven software | O10 | O2, O7 |
 
@@ -333,6 +336,7 @@ Timing and other side channels are excluded. X10 allows only stopping failures b
 | D6 | **Core updates.** How is a new proven build added to the expected set in O10, and an old one removed? | **Open.** The cluster owner alone must not decide this: with a manipulated build on one node, they could read the pods there, which contradicts D2 |
 | D7 | **Key management.** The creation, distribution and replacement of network and volume keys is not designed yet | Specify it before building the crypto component in Phase 2 |
 | D8 | **Confidentiality between pods.** seL4's theorem does not apply to pods created at runtime | **Decided:** our own proof, stated directly for pods and the channels in section 3. It is the main result of layer L2 (section 8.3) |
+| D9 | **Start after a delete.** If the node agent reads the log, checks, and starts later, a delete or change committed in between does not stop the start. A model check of the pod life cycle found this race | **Decided:** a start is a conditional log entry `Started(p, n)`, accepted only if the instance is still desired (O5). Reconnects (O9) still check the state read when the check begins; whether they need the same entry is open |
 
 ## 11. Next steps
 
