@@ -116,6 +116,7 @@ The log `L` is a sequence of entries. `state(L)` is the result of applying its e
 - `Place(p, n)`: instance `p` is assigned to node `n`;
 - `Retire(p)`: a controller ends an instance;
 - `Started(p, n)`: the node agent of node `n` starts instance `p`. The log accepts this entry only if `desired(S, n, p, spec)` holds in the state at its position and no earlier `Started` entry names `p`; otherwise it refuses it;
+- `Connected(p, r, n)`: the node agent of node `n` connects instance `p` to network or volume `r`. The log accepts this entry only if `joined(S, p, r)` holds in the state at its position; otherwise it refuses it;
 - `Volume(v, n, fingerprint)`: the crypto component of node `n` records the state of volume `v`, or attaches or detaches it.
 
 Each start of a pod uses a new instance ID. A restarted pod is therefore a new instance, and an exec request for the old one does not apply to it. An instance ID is started at most once, so a second `Started` entry for it is refused.
@@ -232,13 +233,13 @@ Because the check and the entry are one step of the log, no pod starts after the
 
 **O8. End to end.** Under the assumptions in section 9, every trace of the whole cluster satisfies the five properties in section 8. The proof uses the interface contracts below.
 
-**O9. Use of networks and volumes (API front end + node agent + crypto component).** For every event `connect(n, p, r)`, where `r` is a platform network or a volume, there is a position `k` that includes every entry committed before the node agent began its check for this connect, with `joined(state(L[0..k)), p, r)`. The keys of `r` are used for `p`'s data only between `connect` and `disconnect`.
+**O9. Use of networks and volumes (API front end + node agent + crypto component).** For every event `connect(n, p, r)`, where `r` is a platform network or a volume, there is a position `k` such that `L[k] = Connected(p, r, n)` was accepted, so `joined(state(L[0..k)), p, r)` holds, and the event happens after `L[k]` is committed. The keys of `r` are used for `p`'s data only between `connect` and `disconnect`.
 
-Since `k` includes every entry committed before the check began, a pod cannot be connected again after a withdrawal without a new approval. A check already running when the withdrawal is committed may still complete. How quickly a running pod is disconnected is not claimed.
+As for starts (O5, D9), the check and the entry are one step of the log, so a pod cannot be connected again after a withdrawal, or after its own or the resource's deletion, was committed: such an entry before `L[k]` makes `Connected` fail. How quickly a running pod is disconnected is not claimed.
 
 **O10. Node admission (API front end + crypto component + attestation).** Cluster keys, log data or pods are given to machine `hw` in a boot session only if:
 
-- `admitted(state(L[0..k)), hw)` holds, with `k` as in O9;
+- `admitted(state(L[0..k)), hw)` holds, where `k` includes every entry committed before the check began;
 - `hw` has returned a valid attestation for this session, containing the verifier's fresh nonce;
 - the measured software is in the set of expected proven builds.
 
@@ -336,7 +337,7 @@ Timing and other side channels are excluded. X10 allows only stopping failures b
 | D6 | **Core updates.** How is a new proven build added to the expected set in O10, and an old one removed? | **Open.** The cluster owner alone must not decide this: with a manipulated build on one node, they could read the pods there, which contradicts D2 |
 | D7 | **Key management.** The creation, distribution and replacement of network and volume keys is not designed yet | Specify it before building the crypto component in Phase 2 |
 | D8 | **Confidentiality between pods.** seL4's theorem does not apply to pods created at runtime | **Decided:** our own proof, stated directly for pods and the channels in section 3. It is the main result of layer L2 (section 8.3) |
-| D9 | **Start after a delete.** If the node agent reads the log, checks, and starts later, a delete or change committed in between does not stop the start. A model check of the pod life cycle found this race | **Decided:** a start is a conditional log entry `Started(p, n)`, accepted only if the instance is still desired (O5). Reconnects (O9) still check the state read when the check begins; whether they need the same entry is open |
+| D9 | **Start or connect after a delete or withdrawal.** If the node agent reads the log, checks, and starts later, a delete or change committed in between does not stop the start. A model check of the pod life cycle found this race | **Decided:** a start is a conditional log entry `Started(p, n)`, accepted only if the instance is still desired (O5). A model check of reconnects found the same race; since then a connect is a conditional entry `Connected(p, r, n)` as well (O9) |
 
 ## 11. Next steps
 

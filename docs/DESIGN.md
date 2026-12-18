@@ -271,7 +271,7 @@ Estimated proven core: **20–40k lines**, written for verification (Rust/Verus 
 | O2 | The desired-state log is linearizable and survives node failures | Replicated log | IronFleet / Verdi |
 | O3 | Controllers eventually reconcile, and never create or recreate pods outside the currently committed signed specs | Controllers | Anvil ("eventually stable reconciliation") |
 | O4 | Every placement fits node resources and constraints | Placement checker | |
-| O5 | A node starts exactly the committed pods, with the declared images, resources, networks and secret references, and gives them no undeclared network or channel; every start and restart is a log entry that is accepted only if the pod is still committed at that point, and every reconnect is first checked against the current committed state | Node agent + replicated log | O2, O7, P2 |
+| O5 | A node starts exactly the committed pods, with the declared images, resources, networks and secret references, and gives them no undeclared network or channel; every start, restart and connect is a log entry that is accepted only if it is still allowed at that point | Node agent + replicated log | O2, O7, P2 |
 | O6 | Every exec session is recorded in the replicated log before it starts | Node agent + replicated log | O2 |
 | O7 | Control-plane messages and stored log data are encrypted and authenticated; the node VM cannot read or forge them, and replayed messages or rolled-back storage are detected | Crypto component + replicated log | P5, O2 |
 | O8 | End-to-end theorem: the guarantees of each component imply the assumptions of the next, and together they imply every property in section 1 | Composition proof | P1–P7, O1–O7, O9–O11 |
@@ -323,7 +323,7 @@ It follows that:
 
 **Work done by the platform itself.** Signing a Deployment is one action: committing that specification. While it is committed, controllers may start, restart and scale pods within it without further signatures (O3). Once it is deleted or replaced, they may not.
 
-**Check before acting.** Each start or restart is itself a log entry, `Started(p, n)`, which the log accepts only if the instance is still desired at that point. The node agent starts the pod only after the entry is committed, so no pod starts after its deletion or change was committed. Before each reconnect, the node agent asks the log for the current committed state, with a fresh nonce so that an old answer cannot be replayed. A node that cannot reach the log keeps its running pods but cannot start or reconnect any. This affects only availability. The rule depends on the order of entries in the log, not on time.
+**Check before acting.** Each start or restart is itself a log entry, `Started(p, n)`, which the log accepts only if the instance is still desired at that point. The node agent starts the pod only after the entry is committed, so no pod starts after its deletion or change was committed. Each connect to a network or volume is a log entry `Connected(p, r, n)` in the same way, accepted only if the pod is still joined, so no pod is connected again after a committed withdrawal. Reads of the log use a fresh nonce, so that an old answer cannot be replayed. A node that cannot reach the log keeps its running pods but cannot start or reconnect any. This affects only availability. The rule depends on the order of entries in the log, not on time.
 
 ### 5.7 Networks and volumes
 
