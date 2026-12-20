@@ -2,7 +2,7 @@
 
 *Design note, 16 December 2026*
 
-Related documents: `platform-coverage.md` (which seL4 proofs cover the platform, and the gaps) and `SPEC.md` (initial specification of P1–P7 and O1–O11).
+Related documents: `platform-coverage.md` (which seL4 proofs cover the platform, and the gaps) and `SPEC.md` (initial specification of P1–P8 and O1–O11, O13).
 
 **Platform decisions (16 December 2026):** the first platform is 64-bit Arm (AArch64) with one core per node. DMA confinement will be proven by extending the proofs to the Arm IOMMU (SMMU). Development starts in QEMU; the ZCU102 board is the first candidate for real hardware.
 
@@ -15,7 +15,7 @@ Properties the project proves:
 | Property | What is proven | Statements |
 |---|---|---|
 | **Isolation** | Pods cannot read or change each other's memory or devices; the node VM cannot reach pod memory | P1–P4 |
-| **Control over what is started and connected** | Each signature by an object's own owner authorizes one unique action, once; pods join a platform network or attach a volume only with the approval of its owner; only approved and attested machines join the cluster; only admitted owner keys can create objects, and the cluster owner has no access to other owners' pods; a node starts exactly the committed pods, as declared; the platform lets nothing into a running pod except owner-signed exec, log and debug requests | O1, O5, O6, O9–O11, P6 |
+| **Control over what is started and connected** | Each signature by an object's own owner authorizes one unique action, once; pods join a platform network or attach a volume only with the approval of its owner; only approved and attested machines join the cluster; only admitted owner keys can create objects, and the cluster owner has no access to other owners' pods; a node starts exactly the committed pods, as declared; the platform lets nothing into a running pod except owner-signed exec, log and debug requests | O1, O5, O6, O9–O11, O13, P6 |
 | **Confidentiality of secrets and data** | The platform never sees secrets in plaintext; pod volumes, traffic on platform networks and control-plane data stay encrypted with keys the node VM never holds; attestation reports tell each owner's key broker exactly what a pod runs | P5, P7, O7 |
 | **Consistency of cluster state** | All nodes see one committed history, which cannot be forged or rolled back unnoticed; every placement fits resources and constraints | O2, O4, O7 |
 | **Liveness of the control core** | Controllers eventually reach the desired state, as long as the untrusted parts cooperate | O3 |
@@ -52,12 +52,12 @@ A pod may run untrusted, vulnerable or malicious software, and its guest kernel 
 | Attacker | In scope | Covered by |
 |---|---|---|
 | Malicious workload in a pod | Yes | seL4 proof + VM manager proof |
-| Compromised node VM (device drivers, virtio backends) | Yes | seL4 proof + VM manager proof; crypto component for I/O |
+| Compromised node VM (device drivers, virtio backends) | Yes | seL4 proof + VM manager proof; pods use SR-IOV virtual functions, configured only through a checker (P8); crypto component for log storage, node links and virtio I/O |
 | Compromised VMM of another pod | Yes | seL4 confines each VMM to its own pod |
 | Malicious or buggy DMA device, or one misused by a compromised node VM | Yes | IOMMU (SMMU), configured by the VM manager (P4; IOMMU hardware trusted) |
 | Physical memory attacks (cold boot, DIMM theft, bus snooping) | Optional | CPU memory encryption (TME-MK / SME, or confidential pods) |
 | Cloud operator or host admin | Next step | Confidential pods (Intel TDX or AMD SEV-SNP) with attestation |
-| Compromised orchestrator component (scheduler, add-ons) | Yes, except availability | Proven orchestrator core (O1–O11), owner-signed access only (P6), attestation (P7) |
+| Compromised orchestrator component (scheduler, add-ons) | Yes, except availability | Proven orchestrator core (O1–O11, O13), owner-signed access only (P6), attestation (P7) |
 | Replayed manifests, deletions or exec requests | Yes | One signature, one action (O1, section 5.6) |
 | Forged, replayed or rolled-back control-plane messages and log storage | Yes | Crypto component + replicated log (O7) |
 | Attacker adds a pod to another owner's platform network | Yes | Network owner's approval (O9, section 5.7) |
@@ -80,8 +80,8 @@ A pod may run untrusted, vulnerable or malicious software, and its guest kernel 
 +--------------+ +--------------+ +--------------+ +---------------------+
 | Pod VM A     | | Pod VM B     | | Pod VM C     | | Node VM (Linux)     |
 | (confid.)    | | (confid.)    | | (plain VM)   | | device drivers,     |
-| guest Linux  | | guest Linux  | | guest Linux  | | virtio backends     |
-| agent+policy | | agent+policy | | agent+policy | | (no kubelet)        |
+| guest Linux  | | guest Linux  | | guest Linux  | | PF drivers (no      |
+| agent+policy | | agent+policy | | agent+policy | | config rights)      |
 +--------------+ +--------------+ +--------------+ +---------------------+
 | VMM (A)      | | VMM (B)      | | VMM (C)      |
 +--------------+ +--------------+ +--------------+
@@ -124,7 +124,8 @@ A pod may run untrusted, vulnerable or malicious software, and its guest kernel 
 - `create_pod(kernel, image, memory, vcpus) -> pod_id`
 - `destroy_pod(pod_id)`
 - `assign_device(pod_id, device)` / `release_device(device)`
-- `create_channel(pod_id, crypto)` for virtio queues; the crypto component has its own channel to the node VM
+- `create_channel(pod_id, crypto)` for virtio queues, only for devices without SR-IOV; the crypto component has its own channel to the node VM
+- `bind_function(vf, networks, volumes)` from the node agent sets the binding table; configuration commands for physical functions proposed by the node VM pass a checker against that table (P8)
 - `attest(report_data) -> report`, called by a pod to get its signed attestation report
 
 Responsibilities: create and destroy pod VMs on demand, give each pod disjoint memory and capabilities, wipe memory on reuse (through seL4's retype, which zeroes memory), program the IOMMU so each DMA device, including those driven by the node VM, reaches only the memory of the one VM it is assigned to, and reset devices before reassigning them. For plain-VM pods it also measures each pod's kernel, image and agent policy at creation and signs an attestation report with a TPM-bound key.
@@ -133,7 +134,9 @@ Responsibilities: create and destroy pod VMs on demand, give each pod disjoint m
 
 **VMM (one per pod).** User-level program (based on libsel4vm or libvmm) that loads the guest kernel, emulates the interrupt controller and timers, and serves virtio devices. Unproven. Each VMM holds capabilities only for its own pod, so a VMM bug affects only that pod.
 
-**Node VM.** Ordinary Linux running only device drivers and virtio backends. Fully untrusted. It serves pod I/O but never gets capabilities to pod memory and cannot start or change pods. It can later shrink further or disappear if drivers move to seL4's driver framework (as in LionsOS).
+**Node VM.** Ordinary Linux running only device drivers. Fully untrusted. Pods use SR-IOV virtual functions directly (D11), so the node VM is not on their I/O path; it runs the drivers of the physical functions but cannot configure them: it proposes configuration commands, and the checker in the VM manager accepts only those that match the binding table (P8). For devices without SR-IOV it serves pod I/O through virtio. It never gets capabilities to pod memory and cannot start or change pods. It can later shrink further or disappear if drivers move to seL4's driver framework (as in LionsOS).
+
+**Pod groups (D12).** By default every pod is its own VM. An owner may sign a `PodGroup`: its pods then share one VM with one guest kernel and one set of virtual functions, which saves memory and virtual functions. Inside the group, only the untrusted guest kernel keeps the pods apart; this is the owner's choice and changes nothing between owners. The platform can stop only the whole VM, so a change or deletion of a member restarts the group's VM, while a new pod may join a running one. Networks and volumes are joined by the whole group (O13).
 
 **In-pod agent.** Inside each pod VM, starts the containers listed in the pod's policy and ends the encrypted exec sessions. It is not proven: it runs on the pod's guest kernel, so a compromised guest can bypass it. That affects only its own pod, and no proof depends on it.
 
@@ -171,7 +174,7 @@ Responsibilities: create and destroy pod VMs on demand, give each pod disjoint m
 
 ## 4. Proof obligations
 
-Every theorem must allow exactly the intended channels (virtio queues, the VM manager's interface) and nothing else.
+Every theorem must allow exactly the intended channels (assigned virtual functions, virtio queues where there is no SR-IOV, the VM manager's interface) and nothing else.
 
 ### 4.1 seL4 with plain VMs
 
@@ -184,6 +187,7 @@ Every theorem must allow exactly the intended channels (virtio queues, the VM ma
 | P5 | Pod volumes and traffic on platform networks leave encrypted and authenticated; the node VM never holds keys; old volume data returned by the node VM is detected and refused. Traffic to outside networks is not covered: pods protect it themselves, for example with TLS | Crypto component | To prove (required); verified crypto libraries exist |
 | P6 | The platform passes an exec, log or debug request to a pod only if the pod's owner signed exactly that action and it has not been used before | Node agent | To prove |
 | P7 | A pod's attestation report states exactly the kernel, image and policy that were loaded at start (not what the pod does afterwards) | VM manager (plain pods) / TDX or SEV-SNP (confidential pods) | To prove |
+| P8 | A virtual function assigned to a pod is bound only to networks and volumes that pod may use, with their keys; the node VM proposes configuration commands for physical functions but never configures a device itself | VM manager (checker) + crypto component (keys) | To prove; SR-IOV device trusted to keep functions apart (X11, X12) |
 
 ### 4.2 Confidential pods (next step)
 
@@ -274,10 +278,11 @@ Estimated proven core: **20–40k lines**, written for verification (Rust/Verus 
 | O5 | A node starts exactly the committed pods, with the declared images, resources, networks and secret references, and gives them no undeclared network or channel; every start, restart and connect is a log entry that is accepted only if it is still allowed at that point | Node agent + replicated log | O2, O7, P2 |
 | O6 | Every exec session is recorded in the replicated log before it starts | Node agent + replicated log | O2 |
 | O7 | Control-plane messages and stored log data are encrypted and authenticated; the node VM cannot read or forge them, and replayed messages or rolled-back storage are detected | Crypto component + replicated log | P5, O2 |
-| O8 | End-to-end theorem: the guarantees of each component imply the assumptions of the next, and together they imply every property in section 1 | Composition proof | P1–P7, O1–O7, O9–O11 |
+| O8 | End-to-end theorem: the guarantees of each component imply the assumptions of the next, and together they imply every property in section 1 | Composition proof | P1–P8, O1–O7, O9–O11, O13 |
 | O9 | A pod is connected to a platform network or volume, and its keys are used for that pod, only if both the pod's owner and the owner of the network or volume signed their agreement; after a withdrawal is committed, it cannot be connected again without a new approval | API front end + node agent + crypto component | O1, O2, P5 |
 | O10 | A machine receives pods, cluster keys or log data only after a signed approval by the cluster owner and a successful attestation of the expected proven software; a removed machine needs a new approval | API front end + crypto component + attestation | O1, O7; measured boot |
 | O11 | Only owner keys admitted by the cluster owner can create objects. Each key is unique, is admitted at most once and is never reissued. The cluster owner's key gives no access to another owner's objects, pods or data | API front end + replicated log | O1, O2 |
+| O13 | Pods of a pod group run in one VM only if the group's owner signed the group and owns every pod in it; the VM starts, or a pod joins it, only while the group and all its members are committed; it gets a network or volume only with an approval for the whole group; a pod is never removed from a running group VM, the VM is stopped instead | API front end + log + node agent + VM manager | O1, O2, O5, O9, P2 |
 
 O8 makes the proof chain end to end: **owner signature → API front end → log → controllers → node agent → VM manager → seL4**. Only the assumptions in section 4.3 remain.
 
@@ -371,7 +376,7 @@ The cluster owner signs the admission of each owner key. Only admitted keys can 
 2. Node agent on seL4 (replaces kubelet).
 3. Orchestrator core: API front end (signed manifests, API subset), replicated log, Deployment/ReplicaSet controllers, placement checker; untrusted scheduler.
 4. In-pod agent (unproven, trusted by its own pod only).
-5. AArch64 platform support: QEMU and ZCU102 first, an Arm server later; fast virtio (net, block), SMMU support, and GPU and NIC passthrough.
+5. AArch64 platform support: QEMU and ZCU102 first, an Arm server later; SR-IOV NIC and NVMe virtual functions for pods (D11), virtio (net, block) where there is no SR-IOV, SMMU support, and GPU passthrough.
 6. Crypto component for pod network and disk traffic, log storage and traffic between nodes.
 7. Measured boot and remote attestation (TPM or Caliptra); per-owner key broker, run as a pod, that releases secrets to attested pods.
 
@@ -379,7 +384,7 @@ The cluster owner signs the admission of each owner key. Only admitted keys can 
 
 8. Our own proof of confidentiality between pods created at runtime (P1), and VM manager theorems P2–P4 and P7, including the extension of the seL4 proofs to the SMMU (P4).
 9. Node agent theorem P6 (owner-signed access only).
-10. Orchestrator theorems O1–O11, including owner-authorized exec, single-use signatures, use of networks and volumes, node admission, owner admission and the end-to-end theorem.
+10. Orchestrator theorems O1–O11, O13, including owner-authorized exec, single-use signatures, use of networks and volumes, node admission, owner admission, pod groups and the end-to-end theorem.
 11. Crypto component theorem P5.
 12. Next step: confidential pods. seL4 host support for Intel TDX and AMD SEV-SNP guests; TDX Module theorems T1–T6; attestation checks (MRSEAM, SNP report).
 
@@ -400,12 +405,12 @@ The cluster owner signs the admission of each owner key. Only admitted keys can 
 
 | Phase | Content | Exit criterion |
 |---|---|---|
-| 0. Platform choice and initial specification | Choose the CPU platform and confirm which seL4 proofs cover it (Arm vs x86, virtualization mode, IOMMU); write the initial specification: first versions of P1–P7 and O1–O11, interfaces and channel model | Written list of covered proofs and gaps; initial specification reviewed |
-| 1. Prototype | Static seL4 system (Microkit, in QEMU, then on the ZCU102) with node VM (drivers) + 2 pod VMs; virtio net/block; simple node agent | A pod starts from a signed manifest |
-| 2. Dynamic pods | VM manager built directly on seL4, with create/destroy and attestation; in-pod agent with policy; crypto component | Pods created and deleted on demand; attestation report checked; node VM sees only encrypted pod I/O |
+| 0. Platform choice and initial specification | Choose the CPU platform and confirm which seL4 proofs cover it (Arm vs x86, virtualization mode, IOMMU); write the initial specification: first versions of P1–P8 and O1–O11, O13, interfaces and channel model | Written list of covered proofs and gaps; initial specification reviewed |
+| 1. Prototype | Static seL4 system (Microkit, in QEMU, then on the ZCU102) with node VM (drivers) + 2 pod VMs; virtio net/block, then SR-IOV virtual functions in QEMU (NVMe, igb); simple node agent | A pod starts from a signed manifest |
+| 2. Dynamic pods | VM manager built directly on seL4, with create/destroy and attestation; in-pod agent with policy; crypto component | Pods created and deleted on demand; attestation report checked; pods use their own virtual functions and the node VM sees no pod I/O |
 | 3. Orchestrator core | API front end, replicated log, controllers, untrusted scheduler + placement checker | Multi-node cluster runs signed Deployments; unapproved pods and nodes are rejected |
-| 4. Final specification | Initial specification refined from the prototypes; formal statements P1–P7 and O1–O11 reviewed; coverage table complete | Signed-off top-level theorems |
-| 5. Proofs | P1 (confidentiality), P2–P7 and O1–O11 proven, layer by layer (AI-assisted proving in Isabelle/HOL, Lean, Verus or Dafny) | Proofs check; assumptions list published |
+| 4. Final specification | Initial specification refined from the prototypes; formal statements P1–P8 and O1–O11, O13 reviewed; coverage table complete | Signed-off top-level theorems |
+| 5. Proofs | P1 (confidentiality), P2–P8 and O1–O11, O13 proven, layer by layer (AI-assisted proving in Isabelle/HOL, Lean, Verus or Dafny) | Proofs check; assumptions list published |
 | 6. Hardening | Key broker, GPU passthrough, red-team exercise | Red team report |
 | 7. Next step: confidential pods | seL4 host support for TDX and SEV-SNP; T1–T6 proofs or adoption of Intel's results; MRSEAM and SNP report checks | Confidential pods running with attestation on Intel and AMD |
 
@@ -424,7 +429,7 @@ The cluster owner signs the admission of each owner key. Only admitted keys can 
 | seL4 multicore is not verified (planned for Q3 2028) | One core per proven node | Accept for the first release; follow the multikernel work |
 | No verified seL4 port for Arm servers | First proven node is a development board | Port to an Arm server later, for example bare metal Graviton |
 | seL4's proofs do not cover the IOMMU (SMMU) | A compromised node VM could reach any memory through a DMA device; P1–P4 are incomplete | Extend the proofs to the SMMU; until then, list correct SMMU setup as an assumption |
-| I/O performance (every I/O crosses a VM boundary) | Throughput and latency | Shared-memory virtio, batching, dedicated cores |
+| I/O performance (every I/O crosses a VM boundary) | Throughput and latency | SR-IOV virtual functions assigned to pods (D11); shared-memory virtio, batching and dedicated cores where there is no SR-IOV |
 | Flawed specification | Proven but wrong | Short readable top-level theorems, design-level analysis, red teaming |
 | Confidential-VM firmware runs below seL4 | Confidential pods depend on firmware: TDX Module unproven until T1–T6; AMD PSP firmware only partly published | Ship plain-VM pods first; treat confidential pods as "more protected, less proven"; prefer SEV-SNP's add-on checks where proofs are missing |
 | Side channels | Information leakage between pods | Core dedication, time protection |

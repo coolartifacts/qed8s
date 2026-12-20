@@ -89,7 +89,7 @@ seL4 is verified on development boards, not on Arm servers. What would a port to
 
 **Status:** to measure from Phase 2. **Help wanted from:** virtio and VMM developers.
 
-Every disk and network access crosses at least two VM boundaries and is encrypted. How close can it get to ordinary VMs?
+Pods are to use their own SR-IOV virtual functions (decision D11 in `SPEC.md`). How close does this get to ordinary VMs? For devices without SR-IOV, every disk and network access crosses at least two VM boundaries and is encrypted in software. How much does that cost?
 
 ## D. Method and tools
 

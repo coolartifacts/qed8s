@@ -2,7 +2,7 @@
 
 *Draft 0.1, 16 December 2026. Not yet reviewed. Phase 0 deliverable, see `DESIGN.md` section 6.3.*
 
-This document gives first precise versions of P1–P7 and O1–O11. It is written in plain mathematics, so that it can be reviewed before a prover is chosen. The control-plane part (sections 5 and 7: O1, O3 safety, O4, O5, O6, O9, O10, O11 and P6) has since been proven in Isabelle on a model of these rules, for any number of owners, objects and nodes; see `DESIGN-PROOFS.md`. The rest is not yet machine-checked.
+This document gives first precise versions of P1–P8 and O1–O11, O13. It is written in plain mathematics, so that it can be reviewed before a prover is chosen. The control-plane part (sections 5 and 7: O1, O3 safety, O4, O5, O6, O9, O10, O11 and P6) has since been proven in Isabelle on a model of these rules, for any number of owners, objects and nodes; see `DESIGN-PROOFS.md`. Pod groups (O13) have been model-checked on a small model, not yet proven. The rest is not yet machine-checked.
 
 It covers plain-VM pods on AArch64 with one core per node. Confidential pods (T1–T7, A1–A3) are not included.
 
@@ -21,8 +21,8 @@ A **domain** is a unit of isolation. Each node `n` has these domains:
 
 | Domain | Contains | Trust |
 |---|---|---|
-| `pod(p)` | One pod instance: workload, guest kernel, in-pod agent and its VMM | Arbitrary behaviour assumed |
-| `nodeVM(n)` | Linux, device drivers, virtio backends | Arbitrary behaviour assumed |
+| `pod(p)` | One pod instance, or one group instance holding the pods of one owner's PodGroup (D12): workload, guest kernel, in-pod agent and its VMM | Arbitrary behaviour assumed |
+| `nodeVM(n)` | Linux, device drivers (including the physical functions of SR-IOV devices, without their configuration rights, P8), virtio backends where a device has no SR-IOV | Arbitrary behaviour assumed |
 | `vmm(n)` | VM manager | Proven |
 | `agent(n)` | Node agent | Proven |
 | `crypto(n)` | Crypto component | Proven |
@@ -37,7 +37,8 @@ Information may flow between two domains only through these channels. Every othe
 
 | # | From → to | Content | Limits |
 |---|---|---|---|
-| C1 | `pod(p)` ↔ `crypto(n)` | Virtio queues for declared networks and volumes | Only queues belonging to `p` |
+| C1 | `pod(p)` ↔ its virtual functions | Network and disk I/O through SR-IOV virtual functions assigned to `p` (D11) | Only functions assigned to `p` (P4), bound only to `p`'s approved networks and volumes (P8), encrypting with their keys (X12) |
+| C1v | `pod(p)` ↔ `crypto(n)` | Virtio queues, only for devices without SR-IOV | Only queues belonging to `p` |
 | C2 | `crypto(n)` ↔ `nodeVM(n)` | Protected packets and blocks | Ciphertext, except traffic to outside networks, which the platform does not encrypt |
 | C3 | `nodeVM(n)` ↔ `ext` | Network and disk traffic | None: both sides are untrusted |
 | C4 | `core(n)`, `agent(n)` ↔ `crypto(n)` | Control messages, log storage | Leave the node only through C2, protected |
@@ -48,10 +49,12 @@ Information may flow between two domains only through these channels. Every othe
 | C9 | `vmm(n)` → `pod(p)` | Creation and destruction | Only caused by C5 |
 | C10 | `agent(n)` → `crypto(n)` | Which pod joins which network or volume | Satisfies O9 |
 | C11 | `pod(p)` ↔ `core(n)`, through `crypto(n)` | Placement proposals from the scheduler, and the data it needs to decide | The scheduler sees resource requests, constraints and node capacity of all pods, but no other manifest content |
+| C12 | `nodeVM(n)` → `vmm(n)` | Proposed configuration commands for physical functions | Reach the device only if the checker accepts them (P8) |
+| C13 | `crypto(n)` → devices, through `vmm(n)` | Keys for virtual functions and namespaces | Only keys of the networks and volumes the binding table allows the function's pod, taken from the table (P8b) |
 
-**Accepted leaks.** The node VM can see packet and block sizes, block addresses, timing, and which nodes communicate. Every pod may learn about others through timing and shared resource use. These are excluded from the claims explicitly, not by omission.
+**Accepted leaks.** Where pod I/O goes through the node VM (C1v), the node VM can see packet and block sizes, block addresses, timing, and which nodes communicate. With SR-IOV (D11) it sees none of this; what is still visible is visible on the wire and to the device. Every pod may learn about others through timing and shared resource use, including the shared bandwidth of an SR-IOV device. Pods in the same group instance (D12) are not separated from each other at all: only their guest kernel keeps them apart, and their owner chose this. These are excluded from the claims explicitly, not by omission.
 
-`Policy` is the set of domain pairs connected by C1–C11.
+`Policy` is the set of domain pairs connected by C1–C13.
 
 ## 4. Node state
 
@@ -81,9 +84,13 @@ Deleted objects stay in `obj` with `live = false`, so an object ID is never reus
 
 Three kinds of approval are objects as well:
 
-- `UseApproval { resource, target }`, where the resource is a network or a volume and the target is a pod or a Deployment. Its owner must be the resource's owner.
+- `UseApproval { resource, target }`, where the resource is a network or a volume and the target is a pod, a Deployment or a `PodGroup`. Its owner must be the resource's owner.
 - `NodeApproval { hardwareKey }`. Its owner must be the cluster owner.
 - `OwnerAdmission { admittedKey }`. Its owner must be the cluster owner, `admittedKey` must never have appeared in an earlier `OwnerAdmission`, live or deleted, and `admittedKey` is not the cluster owner's key (**D10**).
+
+A **pod group** (**D12**) lets one owner run several pods in one VM:
+
+- `PodGroup { resources, networks, volumes, maxMembers }`. A Pod or Deployment may name one PodGroup in its content; its pods then run in the group's VM and declare no networks or volumes of their own: they use the group's.
 
 Withdrawing an approval means deleting that object. Approvals cannot be updated, only deleted and replaced.
 
@@ -102,8 +109,8 @@ Action = { cluster, op, objId, version, actionId, content }     op ∈ {create, 
 
 | `op` | Key `k` | Further conditions |
 |---|---|---|
-| `create` | `a.content.ownerKey` | `a.objId ∉ dom(S.obj)`. For `UseApproval`, `k` is the key of the resource's owner. For `NodeApproval` and `OwnerAdmission`, `k` is the cluster owner's key. For `UseApproval` and all other objects, a live `OwnerAdmission` names `k` |
-| `update` | `S.obj[a.objId].ownerKey` | Object is live; `a.version` is its current version; the kind of the object and the owner key stay the same, and the key is still admitted (**D10**) |
+| `create` | `a.content.ownerKey` | `a.objId ∉ dom(S.obj)`. A Pod or Deployment that names a PodGroup: the group is live and has the same owner key (**D12**). For `UseApproval`, `k` is the key of the resource's owner. For `NodeApproval` and `OwnerAdmission`, `k` is the cluster owner's key. For `UseApproval` and all other objects, a live `OwnerAdmission` names `k` |
+| `update` | `S.obj[a.objId].ownerKey` | Object is live; `a.version` is its current version; the kind of the object, the owner key and the PodGroup it names stay the same, and the key is still admitted (**D10**, **D12**) |
 | `delete` | `S.obj[a.objId].ownerKey` | Object is live; `a.version` is its current version |
 | `exec`, `logs`, `debug` | Owner key of the pod | Pod is live; the action names one pod instance |
 
@@ -113,9 +120,11 @@ The log `L` is a sequence of entries. `state(L)` is the result of applying its e
 
 - `Owner(a, sig)`: an accepted owner action;
 - `Instance(p, source, spec)`: pod instance `p` is created from a live Pod or Deployment;
+- `GroupInstance(g, group, spec, members)`: group instance `g` (one VM) is created from a live PodGroup; `members` lists pods `(p, version)`, each live, naming the group, at its current version (**D12**);
 - `Place(p, n)`: instance `p` is assigned to node `n`;
 - `Retire(p)`: a controller ends an instance;
-- `Started(p, n)`: the node agent of node `n` starts instance `p`. The log accepts this entry only if `desired(S, n, p, spec)` holds in the state at its position and no earlier `Started` entry names `p`; otherwise it refuses it;
+- `Started(p, n)`: the node agent of node `n` starts instance `p`. The log accepts this entry only if `desired(S, n, p, spec)` holds in the state at its position and no earlier `Started` entry names `p`; otherwise it refuses it. For a group instance `g`, the condition is `desiredGroup(S, n, g)`;
+- `Member(p, g, n)`: the node agent of node `n` adds pod `p` to the running group instance `g`. The log accepts this entry only if `desiredGroup(S, n, g)` holds, `p` is live, names the group and is not yet a member, and, if `g` is connected to a network or volume `r`, `joined(S, g, r)` still holds; otherwise it refuses it (**D12**);
 - `Connected(p, r, n)`: the node agent of node `n` connects instance `p` to network or volume `r`. The log accepts this entry only if `joined(S, p, r)` holds in the state at its position; otherwise it refuses it;
 - `Admitted(hw, s)`: machine `hw` is admitted for boot session `s`. The log accepts this entry only if `admitted(S, hw)` holds in the state at its position and no earlier `Admitted` entry names session `s`; otherwise it refuses it (**D10**);
 - `Volume(v, n, fingerprint)`: the crypto component of node `n` records the state of volume `v`, or attaches or detaches it.
@@ -130,8 +139,16 @@ desired(S, n, p, spec)  :=  p was created by an Instance entry with this spec, i
 joined(S, p, r)         :=  network or volume r is live, p's spec declares r, and
                             ( p and r have the same owner key, or
                               a live UseApproval names r and p's source object )
+                            for a group instance g: the PodGroup declares r, and the same with
+                            the PodGroup in place of p's source object; an approval naming one
+                            member pod is not enough
+desiredGroup(S, n, g)   :=  g was created by a GroupInstance entry, is not retired, is placed
+                            on n, its PodGroup is live at the version used, and every member
+                            (p, version) is live at that version
 admitted(S, hw)         :=  a live NodeApproval names the hardware key hw
 ```
+
+A pod is never removed from a running group instance: the platform cannot stop one pod inside a VM, only the whole VM. When the PodGroup or a member is updated or deleted, a controller retires the group instance; its VM is stopped (P2) and a new group instance is created with the current members (**D12**).
 
 A `UseApproval` stays valid when the approved Deployment is updated. The resource's owner approves the other owner's object, not one version of it.
 
@@ -181,7 +198,7 @@ For P5e, the crypto component keeps a fingerprint of each volume (the root of a 
 
 **P6. Owner-signed access (node agent).** For every event `deliver(n, p, r)`, where `r` is an exec, log or debug request:
 
-- `r` is recorded in the log as an accepted owner action naming instance `p`;
+- `r` is recorded in the log as an accepted owner action naming instance `p`, or naming a member of group instance `p`. Inside a group instance, the untrusted guest decides which member receives it (**D12**);
 - no earlier `deliver` event for `r` exists in the trace.
 
 **P7. Honest attestation (VM manager).** For every report `R` signed by the VM manager of node `n` and requested by pod `p`:
@@ -194,6 +211,19 @@ R = sign(nodeKey, { measure(kernel, image, policy) loaded when p was created,
 - The measured bytes are exactly those loaded into `p`'s memory at creation.
 - `report_data` is chosen by `p`. A pod puts its public key and the verifier's nonce there, so that a key broker can encrypt secrets to that pod.
 - The signing key is usable only by the VM manager, and only after the node booted the expected software.
+
+**P8. Device binding (VM manager, checker for physical functions) [D11].** For every SR-IOV device on node `n`:
+
+```
+P8a  vf assigned to p  ⇒  bound(vf) ⊆ { networks and volumes p may use (O9) }
+P8b  vf assigned to p  ⇒  keys(vf) ⊆ keys of the networks and volumes p may use, chosen by
+     crypto(n) from the binding table of agent(n), never from a proposed command
+P8c  the physical function never has a namespace or network of a pod bound to itself
+P8d  every configuration command reaches the device only after the checker accepted it
+     against the binding table set by agent(n); nodeVM(n) never holds the admin queue
+```
+
+Trace property P8e: before a virtual function is assigned to another pod, its bindings and keys are removed and it is reset (function-level reset), in addition to P4c. The node VM computes the commands (it runs the vendor driver); the checker only accepts or refuses each one, so the proven part stays small. P8b is a second line of defence: because the key comes from the table, a binding that wrongly passed the checker gives the pod only data it cannot decrypt (found by the SR-IOV model in qedsweeper: with keys that follow the binding, a wrong binding exposes the other owner's data).
 
 ## 7. Orchestrator statements
 
@@ -209,7 +239,7 @@ Consequences, to be proven from O1:
 
 **O3. Controllers.**
 
-- *Safety:* for every entry `Instance(p, source, spec)` at position `i`, `source` is live in `state(L[0..i))`, `spec` is exactly what its current version declares, `p` is new, and the number of active instances stays within the declared limit.
+- *Safety:* for every entry `Instance(p, source, spec)` at position `i`, and every entry `GroupInstance(g, group, spec, members)` with `group` and the members in place of `source`, `source` is live in `state(L[0..i))`, `spec` is exactly what its current version declares, `p` is new, and the number of active instances stays within the declared limit.
 - *Liveness:* if from some point on the owner's objects do not change, and the scheduler, nodes and network keep cooperating, the active instances eventually match the declared ones. This is the only liveness statement.
 
 **O4. Placement (placement checker).** For every entry `Place(p, n)` at position `i`: node `n` is admitted, the resources of all instances placed on `n`, including `p`, fit its capacity, and the constraints in `p`'s spec hold. `p` is not already placed.
@@ -256,6 +286,13 @@ How the first node is admitted is **[D5]**, and who may change the set of expect
 
 O11c follows from O1c and the rules in section 5.2. It means that the cluster owner's key cannot change, delete, connect or enter another owner's pods. It does not yet rule out indirect access through software builds **[D6]**.
 
+**O13. Pod groups (API front end + log + node agent + VM manager) [D12].** For every group instance `g` on node `n`, where "alive in `g`" means running in `g`'s VM:
+
+- *O13a:* when `g` starts or a pod is added to it, every pod alive in `g` is desired as a member in the state at that log position (follows from `Started` and `Member`, as O5);
+- *O13b:* every pod alive in `g` has the owner key of `g`'s PodGroup;
+- *O13c:* when `g` is connected to `r`, or a pod is added to a connected `g`, every pod alive in `g` is a current member, and `r`'s owner approved the PodGroup or owns `r` (O9 for groups);
+- *O13d:* every pod alive in `g` is in `g`'s member list in the log. Removing a pod means stopping the whole VM (P2).
+
 ## 8. Composition
 
 ### 8.1 Interface contracts
@@ -264,7 +301,7 @@ Each interface needs one shared specification. The left side guarantees it and t
 
 | # | Interface | Guarantee | Given by | Used by |
 |---|---|---|---|---|
-| I1 | seL4 → all native components | Memory and capabilities are separated; only channels carry information | P1 | P2–P7, O1–O11 |
+| I1 | seL4 → all native components | Memory and capabilities are separated; only channels carry information | P1 | P2–P8, O1–O11, O13 |
 | I2 | VM manager → seL4 | DMA devices cannot break kernel assumptions | P4 | P1 |
 | I3 | VM manager → node agent | A created pod has exactly the requested resources, wiped and unshared | P2, P3 | O5 |
 | I4 | Crypto → core and node agent | Messages are authentic, private, and delivered at most once | O7 | O2, O5, O9 |
@@ -279,8 +316,8 @@ I1 and I2 refer to each other, as do O7 and O10. The proof must therefore go by 
 
 | Property in `DESIGN.md` section 1 | Statements | Assumptions |
 |---|---|---|
-| Isolation | P1, P2, P3, P4 | X1–X6; D8 |
-| Control over what is started and connected | O1, O3, O5, O6, O9–O11, P6 | X1–X9; D6 |
+| Isolation | P1, P2, P3, P4, O13b | X1–X6; D8 |
+| Control over what is started and connected | O1, O3, O5, O6, O9–O11, O13, P6 | X1–X9; D6 |
 | Confidentiality of secrets and data | P1–P5, P7, O7, O9, O10, O11 | X1–X9; D6, D8 |
 | Consistency of cluster state | O2, O4, O7 | X1–X10; D4 |
 | Liveness of the control core | O3 | X1–X10, plus cooperation of the untrusted parts |
@@ -326,6 +363,8 @@ The confidentiality proof of D8 is the main result of L2. All statements about s
 | X8 | Owners and the cluster owner keep their signing keys safe; the hardware keeps the node's attestation key safe |
 | X9 | Random number generation on the nodes is sound |
 | X10 | At most `f` of `2f + 1` log replicas fail at the same time, and they fail by stopping |
+| X11 | An SR-IOV device keeps its virtual functions apart: a function reaches only the namespaces and networks bound to it; functions share no state visible to another function or to the physical function, except the bindings and performance; a function-level reset clears all state of the function. Checked for each device model used |
+| X12 | Encryption in an SR-IOV device uses exactly the keys loaded for each function and namespace, never reveals them, and meets X7 |
 
 Timing and other side channels are excluded. X10 allows only stopping failures because O10 ensures that every replica runs the proven software.
 
@@ -342,6 +381,8 @@ Timing and other side channels are excluded. X10 allows only stopping failures b
 | D7 | **Key management.** The creation, distribution and replacement of network and volume keys is not designed yet | Specify it before building the crypto component in Phase 2 |
 | D8 | **Confidentiality between pods.** seL4's theorem does not apply to pods created at runtime | **Decided:** our own proof, stated directly for pods and the channels in section 3. It is the main result of layer L2 (section 8.3) |
 | D9 | **Start or connect after a delete or withdrawal.** If the node agent reads the log, checks, and starts later, a delete or change committed in between does not stop the start. A model check of the pod life cycle found this race | **Decided:** a start is a conditional log entry `Started(p, n)`, accepted only if the instance is still desired (O5). A model check of reconnects found the same race; since then a connect is a conditional entry `Connected(p, r, n)` as well (O9) |
+| D11 | **Pod I/O path.** Through the node VM with virtio, the node VM sees the existence, size and timing of every pod's I/O and can pass it on between owners (shown by the dynamic-VM model in qedsweeper); closing this needs padding, which costs bandwidth and latency | **Decided:** pods use SR-IOV virtual functions for networks and volumes, assigned under P4 and bound under P8. Virtio (C1v) remains only for devices without SR-IOV. Adds X11 and X12. **Open:** (a) inline disk encryption usually has no authentication, so P5c and rollback detection (D3) for volumes need either authenticated encryption in the device or the crypto component on the volume path; (b) whether seL4 supports MSI through the GICv3 ITS on AArch64; (c) hardware: QEMU emulates SR-IOV for NVMe and an Intel NIC (igb), the ZCU102 has no SR-IOV device; (d) the number of virtual functions limits pods per node |
+| D12 | **Pods per node and VM overhead.** One VM per pod costs memory and start-up time, and with SR-IOV every pod needs its own virtual functions, which limits pods per node (D11 d) | **Decided:** an owner may sign a `PodGroup`: its pods run in one VM, with one set of virtual functions. Pods of one group are separated only by their guest kernel, which the owner accepts by signing; between owners nothing changes. Rules (section 5, O13): a pod may name only a group of its own owner; a group instance starts only if the group and every member are desired; networks and volumes are joined by the group, and an approval must name the group; a pod may join a running group instance by a conditional entry `Member`, which checks the approval again; a pod is never removed from a running group instance, the VM is stopped instead; an exec reaches the group instance, not one pod. A model check in qedsweeper (`groups.rs`) proves O13 for these rules, and each rule left out gives an attack: another owner's pod in the group's VM; a deleted member started; a volume reaching a pod its owner did not approve (approval for one pod, or a pod joining after the approval was withdrawn); a removed pod left running by the guest, unknown to the log. Adding pods to a running VM is safe, so scaling up needs no restart |
 | D10 | **Rules found missing by the design proofs.** (a) The text did not say that an update keeps the kind of an object: an owner could turn its own pod into a `UseApproval` for another owner's network, or into an `OwnerAdmission` for a key of its choice. (b) Nothing stopped the cluster owner from admitting its own key, and then owning and entering pods. (c) Node admission (O10) was still a check followed by a later act, the race that D9 closed for starts and connects. Isabelle confirmed concrete attack logs for (a) and (b) (`proofs/Attacks.thy`) | **Decided:** an update keeps the kind of the object (section 5.2); an `OwnerAdmission` may not name the cluster owner's key (section 5.1); node admission is a conditional log entry `Admitted(hw, s)` (section 5.3, O10). With these rules the control-plane statements are proven (`DESIGN-PROOFS.md`) |
 
 ## 11. Next steps

@@ -17,7 +17,7 @@ The goal is that workloads from different owners can share the same hardware, an
 
 ## Principles
 
-- **Every pod is a virtual machine** on the [seL4](https://sel4.systems) microkernel.
+- **Every pod is a virtual machine** on the [seL4](https://sel4.systems) microkernel. An owner may choose to let several of their own pods share one; pods of different owners never do.
 - **Only owners decide** what runs, and who may connect to their networks and volumes. Each signature authorizes exactly one action. Even the owner of the cluster has no access to other owners' pods.
 - **Untrusted parts stay untrusted.** Drivers, the scheduler and guest kernels may be compromised. By design, they can then hurt availability, but not isolation, integrity or confidentiality.
 - **Pod content is never trusted.** We want to prove isolation and control around a pod, not what happens inside it.
@@ -45,6 +45,8 @@ An owner signs a request. Each step checks it again or stays within what was sig
 Pods work with readable data. Before any of it reaches the drivers, it is encrypted.
 
 ![Data is readable between the pod and the crypto component, and encrypted from there through the node VM to the disk or platform network](docs/images/data.svg)
+
+The drawing shows the path for devices that cannot be divided. Where a disk or network device supports SR-IOV, each pod gets its own part of the device, so the driver VM is not on the path at all; it may only propose how the device is configured, and a small checker, to be proven, accepts or refuses. The device then does the encryption.
 
 This covers volumes and platform networks. Traffic to outside networks must be protected by the pod itself, for example with TLS.
 
