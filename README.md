@@ -3,7 +3,7 @@
 **A container platform whose security is meant to be proven end to end.**
 *Kubernetes, quod erat demonstrandum.*
 
-> **Status: design draft.** There is no code yet, and nothing of our own has been proven yet. The documents describe what we plan to build and prove. We publish them early because we want them to be challenged.
+> **Status: design draft.** There is no platform code yet, and nothing is proven about code. What exists is the design, its specification, and [proofs in Isabelle](docs/DESIGN-PROOFS.md) about the design: the rules of the control plane, and the separation of pods on an abstract model of one node. We publish this early because we want them to be challenged.
 >
 > **We are looking for contributors.** Introduce yourself or ask anything in the [forum](https://github.com/coolartifacts/qed8s/discussions).
 
@@ -66,7 +66,7 @@ Each layer exports a few statements. The layer above may use only those, never i
 ## Hardest open problems
 
 1. **Device memory access (DMA).** seL4's proofs do not cover the IOMMU. Until that is closed, a compromised driver VM could get around the isolation.
-2. **Confidentiality with pods created at runtime.** seL4's confidentiality proof covers static systems, so we need our own.
+2. **Confidentiality with pods created at runtime.** seL4's confidentiality proof covers static systems, so we need our own. It is proven on an abstract model; the link to the real kernel is open.
 3. **Multicore.** seL4's verified configurations do not cover multicore, so we start with one core per node.
 
 All open questions, and who could help with them, are listed in **[Open problems](docs/OPEN-PROBLEMS.md)**.
@@ -75,9 +75,10 @@ All open questions, and who could help with them, are listed in **[Open problems
 
 | Document | Content |
 |---|---|
+| [Paper draft](paper/main.pdf) | The goal, the approach, the modules and proofs with their inputs and outputs, and the results so far |
 | [Design](docs/DESIGN.md) | Architecture, threat model, statements to prove, scope and phases |
 | [Specification](docs/SPEC.md) | First precise version of every statement, and how the proofs build on each other |
-| [Design proofs](docs/DESIGN-PROOFS.md) | What is proven about the control plane so far, in plain words with drawings ([formal version](docs/DESIGN-PROOFS-FORMAL.md), [Isabelle theories](proofs/)) |
+| [Design proofs](docs/DESIGN-PROOFS.md) | What is proven about the design so far, in plain words with drawings ([formal version](docs/DESIGN-PROOFS-FORMAL.md), [Isabelle theories](proofs/)) |
 | [Open problems](docs/OPEN-PROBLEMS.md) | What is still unsolved, and where we need help |
 | [Platform coverage](docs/platform-coverage.md) | Which existing seL4 proofs we can use, where the gaps are, and a comparison with the AWS Nitro Isolation Engine |
 

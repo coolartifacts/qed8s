@@ -1,0 +1,912 @@
+\documentclass[11pt]{article}
+\usepackage[margin=1in]{geometry}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage{microtype}
+\usepackage{amsmath,amssymb,amsthm}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{array}
+\usepackage{xcolor}
+\usepackage{caption}
+\captionsetup[table]{skip=6pt}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,positioning,fit,calc}
+\usepackage[hidelinks]{hyperref}
+\usepackage{url}\urlstyle{same}\sloppy
+
+\newtheorem{theorem}{Theorem}
+\newcolumntype{L}[1]{>{\raggedright\arraybackslash}p{#1}}
+\newcommand{\entry}[1]{\mathit{#1}}
+\newcommand{\view}{\mathit{view}}
+\newcommand{\run}{\mathit{run}}
+\newcommand{\purge}{\mathit{purge}}
+
+% Trust colours, used in all figures
+\definecolor{cprove}{RGB}{214,234,214}
+\definecolor{cproven}{RGB}{150,200,150}
+\definecolor{cuntrust}{RGB}{248,221,214}
+\definecolor{chw}{RGB}{230,230,230}
+\tikzset{
+  box/.style={draw, rounded corners=1.5pt, align=center, font=\footnotesize, inner sep=4pt},
+  prove/.style={box, fill=cprove}, proven/.style={box, fill=cproven},
+  untrust/.style={box, fill=cuntrust}, hw/.style={box, fill=chw},
+  io/.style={font=\scriptsize, align=center}, ar/.style={-{Stealth[length=2mm]}, semithick}
+}
+
+\title{\vspace{-4em}qed8s: Towards a Container Platform\\Proven from the Owner's Signature to the Kernel}
+\author{Max Grau Stenzel\\Cool Artifacts SAS, France\\\texttt{max@coolartifacts.io}}
+\date{Draft, \today}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+On most container platforms, whoever controls the host or the orchestrator controls every workload. The
+software that keeps workloads apart is far too large to prove correct. \emph{qed8s} is a design
+for a platform on which workloads of different owners share hardware, and every piece of software that could
+break their separation, from the orchestrator to the kernel, is to be machine-proven. Trusted are only the
+hardware and its firmware, cryptography, the build and proof tools, and the owners' signing keys. Each pod is a
+virtual machine on the verified microkernel seL4. Nothing starts or connects without a signature of the owners
+concerned. Large parts, such as drivers, the scheduler and guest kernels, are assumed hostile, and small proven
+checkers limit what they can do. This paper describes the goal, the modules with their inputs and outputs, and
+how the proof is built: in seven layers, each of which takes the theorems of the layers below as input and gives
+a small set of theorems as output. The platform is not built yet. What exists is the design, its specification,
+and proofs about the design. In Isabelle/HOL, the safety rules of the control plane are proven for any number of
+owners, objects and nodes. On a model of one node, it is proven that pods of different owners cannot influence
+each other, for any number of pods and devices that come and go. Proofs, exhaustive searches and review found
+ten errors in the design before any code was written, the last three while writing this paper.
+\end{abstract}
+
+% ---------------------------------------------------------------------------
+\section{Introduction}
+
+\paragraph{The problem.}
+Kubernetes and similar systems run containers of many owners on shared machines. Their security rests on
+millions of lines of code: the Linux kernel, container runtimes, device drivers and the orchestrator itself. A
+bug in the kernel can let one container read another. A compromised control plane needs no bug at all: it can
+open a shell in any pod, replace an image, or start a copy of a pod to collect its secrets. Testing cannot
+exclude such failures, and the code is too large to prove.
+
+\paragraph{The idea.}
+qed8s does not try to prove existing software. It asks which decisions security depends on, puts only
+those into small components written to be proven, and treats everything else as hostile. The hard parts of
+an orchestrator, such as choosing a good node or driving a network card, do not have to be \emph{right}
+for security. They only have to be \emph{checked}.
+
+\paragraph{The goal in one sentence.}
+Workloads of different owners share hardware, and one theorem, reaching from the owner's signature down to the
+kernel, says that the platform runs only what owners signed and keeps the workloads apart.
+
+\paragraph{State of the work.}
+qed8s is a design with a specification and with proofs about that design. \textbf{There is no platform code
+yet, and no proof about code of our own.} We state throughout what is proven, on which model, and what is open.
+
+\paragraph{Contributions.}
+\begin{itemize}
+\item An architecture that splits a container platform into small modules to be proven and large untrusted ones,
+  with the inputs, outputs and statements of each module (Sections~\ref{sec:arch} and~\ref{sec:modules}).
+\item A proof structure in seven layers with explicit inputs and outputs, in which only the lowest layer may hold
+  assumptions, and which also restricts what the \emph{code} of a layer can reach (Section~\ref{sec:proof}).
+\item A control plane in which every start, connection and machine admission is a conditional entry of a
+  replicated log, with its safety rules proven in Isabelle/HOL for any size (Section~\ref{sec:control}).
+\item A noninterference theorem for one node whose pods, channels and devices change at runtime, including
+  direct memory access by devices, proven on an abstract model (Section~\ref{sec:node}).
+\item An account of the design errors that this work found (Section~\ref{sec:findings}).
+\end{itemize}
+
+% ---------------------------------------------------------------------------
+\section{Goal and Threat Model}
+\label{sec:goal}
+
+\subsection{Who is involved}
+
+An \emph{owner} is whoever holds a signing key that the cluster has admitted. Owners create pods, networks and
+volumes. The \emph{cluster owner} admits owner keys and machines, and nothing else: this key cannot change, read
+or enter the pods of others. A \emph{pod} is the unit of isolation. It runs in its own virtual machine (VM).
+
+\subsection{What is to be proven}
+
+Table~\ref{tab:goals} lists the five properties. The IDs refer to the statements in
+Appendix~\ref{app:statements}.
+
+\begin{table}[h]
+  \centering
+  \caption{The properties qed8s is meant to prove.}
+  \label{tab:goals}
+  \small
+  \begin{tabular}{L{3.0cm}L{9.2cm}L{2.5cm}}
+    \toprule
+    Property & Meaning & Statements \\
+    \midrule
+    Isolation & Pods of different owners cannot read, change or influence each other's memory and devices. The VM
+      that runs the drivers cannot reach pod memory. & P1--P4, P8 \\\addlinespace[2pt]
+    Control & Each signature authorizes one action, once. A pod starts, or joins a network or volume, only while
+      all owners concerned agree. Only approved and attested machines take part. & O1, O3, O5, O6, O9--O11, P6
+      \\\addlinespace[2pt]
+    Confidentiality of data & Volumes, platform networks and control data are encrypted with keys that the driver
+      VM never holds. A pod can prove to its owner what was loaded into it. & P5, P7, O7 \\\addlinespace[2pt]
+    Consistency & All nodes see one committed history that cannot be forged or rolled back unnoticed. Placements
+      respect capacity. & O2, O4, O7 \\\addlinespace[2pt]
+    Liveness of the core & Controllers reach the declared state as long as the untrusted parts cooperate. & O3 \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+\subsection{The attacker}
+
+The attacker may control, all at the same time: the content of any pod, including its guest kernel; the VM
+monitors of those pods; the Linux VM that runs the device drivers; the scheduler and all add-ons; the network
+between nodes; and other owners with valid keys. The attacker may replay, delay and reorder every message. We
+trust the hardware (processor, memory protection, the units that confine devices), the firmware below the kernel,
+cryptography, compilers and proof checkers, and that owners keep their keys safe. The full list is in
+Appendix~\ref{app:assumptions}.
+
+\subsection{What is not claimed}
+
+\begin{itemize}
+\item \textbf{Availability.} A hostile driver VM or scheduler can refuse or delay pods.
+\item \textbf{Harmless pods.} A pod may contain malware. qed8s is about isolation and control around a pod, not
+  its content. A pod can attack whatever its owner connects it to.
+\item \textbf{Side channels.} Timing and caches are excluded, also as channels between pods.
+\item \textbf{Physical access.} Protection against an operator with physical access needs memory encryption
+  (confidential VMs), a later step.
+\end{itemize}
+
+% ---------------------------------------------------------------------------
+\section{Approach and Architecture}
+\label{sec:arch}
+
+Five rules shape the design.
+\begin{enumerate}
+\item \textbf{No proof depends on an untrusted part.} If such a part fails, only availability may suffer.
+\item \textbf{Propose and check.} Where an untrusted part must decide, it only proposes, and a small proven
+  checker accepts or refuses. Checking that a placement fits is far simpler than finding a good one.
+\item \textbf{Every pod is a VM,} with its own VM monitor. The drivers live in one more VM, the \emph{node VM},
+  which never gets pod memory.
+\item \textbf{Owners decide.} Only signed actions change what runs or what enters a pod. If two owners are
+  concerned, both sign.
+\item \textbf{Check and act in one step.} A permission that can be withdrawn is never checked first and used
+  later. Check and act are one entry in the log.
+\end{enumerate}
+
+\begin{figure}[t]
+  \centering
+  \begin{tikzpicture}[x=1cm,y=1cm]
+    \node[untrust, minimum width=3.0cm, minimum height=1.5cm] (pa) at (1.5,6.2) {\textbf{Pod A}\\workload,\\guest kernel,\\VM monitor A};
+    \node[untrust, minimum width=3.0cm, minimum height=1.5cm] (pb) at (4.8,6.2) {\textbf{Pod B}\\workload,\\guest kernel,\\VM monitor B};
+    \node[untrust, minimum width=3.0cm, minimum height=1.5cm] (sch) at (8.1,6.2) {\textbf{Scheduler,}\\\textbf{add-ons}\\as ordinary pods};
+    \node[untrust, minimum width=3.4cm, minimum height=1.5cm] (nv) at (11.7,6.2) {\textbf{Node VM}\\Linux, device drivers};
+    \node[prove, minimum width=3.0cm, minimum height=1.35cm] (ag) at (1.5,4.4) {\textbf{Node agent}\\starts and connects\\committed pods};
+    \node[prove, minimum width=3.0cm, minimum height=1.35cm] (vm) at (4.8,4.4) {\textbf{VM manager}\\memory, devices,\\attestation};
+    \node[prove, minimum width=3.0cm, minimum height=1.35cm] (cr) at (8.1,4.4) {\textbf{Crypto component}\\keys, encryption,\\rollback detection};
+    \node[prove, minimum width=3.4cm, minimum height=1.35cm] (co) at (11.7,4.4) {\textbf{Orchestrator core}\\API front end, log,\\controllers, checker};
+    \node[proven, minimum width=13.4cm, minimum height=0.75cm] (sel) at (6.7,3.0) {\textbf{seL4 microkernel} (proofs exist; an extension to device memory access is needed)};
+    \node[hw, minimum width=13.4cm, minimum height=0.75cm] (hwn) at (6.7,2.0) {\textbf{Hardware:} processor, SMMU, SR-IOV devices, TPM; firmware};
+    \node[untrust, minimum width=0.5cm, minimum height=0.3cm, label={[font=\scriptsize]right:assumed hostile}] at (0.4,1.15) {};
+    \node[prove, minimum width=0.5cm, minimum height=0.3cm, label={[font=\scriptsize]right:to be proven}] at (3.9,1.15) {};
+    \node[proven, minimum width=0.5cm, minimum height=0.3cm, label={[font=\scriptsize]right:proofs exist}] at (7.0,1.15) {};
+    \node[hw, minimum width=0.5cm, minimum height=0.3cm, label={[font=\scriptsize]right:trusted}] at (10.1,1.15) {};
+  \end{tikzpicture}
+  \caption{One node. The orchestrator core runs only on control-plane nodes. All components to be proven run
+  directly on seL4, outside any VM. The SMMU limits which memory a device can reach; SR-IOV devices offer separate
+  slices of themselves; the TPM is a chip that holds the node's key.}
+  \label{fig:node}
+\end{figure}
+
+\paragraph{Why seL4.}
+seL4 is a microkernel with machine-checked proofs that its C code implements its
+specification~\cite{klein09sel4} and, for some configurations, that it enforces integrity and
+confidentiality~\cite{murray13infoflow}. A program on seL4 can use only what it holds a \emph{capability} for, an
+unforgeable token kept by the kernel, so who can reach what is explicit. The only configuration listed with both hypervisor support and these
+security proofs is 64-bit Arm~\cite{sel4configs}, on one core, so qed8s starts there. Sections~\ref{sec:node}
+and~\ref{sec:open} explain where these proofs do not fit.
+
+\paragraph{Pod input and output.}
+In the first design, all pod traffic went through the node VM, encrypted. A model showed that this leaves a
+channel between owners: the node VM sees \emph{whether} a pod sends, and can pass that on. qed8s now gives each
+pod its own \emph{virtual functions}, the separate slices that an SR-IOV network card or disk offers in hardware.
+The node VM still runs the vendor's driver for the device as a whole, but it can only \emph{propose} configuration
+commands. A checker in the VM manager accepts those that match the table of approved networks and volumes (P8).
+The path through the node VM remains only for devices without SR-IOV, and there the channel is a stated leak.
+
+\paragraph{Pod groups.}
+One VM per pod costs memory and virtual functions. An owner may therefore sign a \emph{pod group}, whose pods
+share one VM. Only the guest kernel separates them, which the owner accepts by signing. Between owners nothing
+changes.
+
+% ---------------------------------------------------------------------------
+\section{The Modules, Their Inputs and Outputs}
+\label{sec:modules}
+
+\begin{figure}[t]
+  \centering
+  \begin{tikzpicture}[x=1cm,y=1cm]
+    \node[box] (ow) at (0,0) {Owner};
+    \node[prove] (api) at (2.9,0) {API\\front end};
+    \node[prove] (log) at (6.4,0) {Replicated\\log};
+    \node[prove] (ag) at (10.2,0) {Node\\agent};
+    \node[prove] (vm) at (13.6,0) {VM\\manager};
+    \node[prove] (ctl) at (4.9,-2.6) {Controllers};
+    \node[prove] (chk) at (8.2,-2.6) {Placement\\checker};
+    \node[untrust] (sch) at (11.8,-2.6) {Scheduler};
+    \node[untrust] (pod) at (13.6,2.4) {Pod VM};
+    \node[prove] (cry) at (10.2,2.4) {Crypto\\component};
+    \draw[ar] (ow) -- node[io,above]{signed\\action} (api);
+    \draw[ar] (api) -- node[io,above]{$\entry{Owner}$\\entry} (log);
+    \draw[ar,<->,>={Stealth[length=2mm]}] (log) -- node[io,above]{state; $\entry{Started}$,\\$\entry{Connected}$} (ag);
+    \draw[ar] (ag) -- node[io,above]{create,\\bind} (vm);
+    \draw[ar] (vm) -- node[io,right]{memory,\\devices} (pod);
+    \draw[ar] (ag) -- node[io,left]{who joins\\what} (cry);
+    \draw[ar,<->,>={Stealth[length=2mm]}] (ctl) -- node[io,left,xshift=-3pt]{state; $\entry{Instance}$,\\$\entry{Retire}$} (log);
+    \draw[ar] (chk) -- node[io,right,xshift=4pt]{$\entry{Place}$} (log);
+    \draw[ar] (sch) -- node[io,above]{proposal} (chk);
+    \draw[ar] (cry) -- node[io,above,sloped]{device keys} (vm);
+  \end{tikzpicture}
+  \caption{From a signed action to a running pod. Each arrow is labelled with what is passed on. Colours as in
+  Figure~\ref{fig:node}.}
+  \label{fig:chain}
+\end{figure}
+
+Figure~\ref{fig:chain} shows the path of a request. Table~\ref{tab:modules} gives the inputs and outputs of each
+module to be proven, and Table~\ref{tab:untrusted} those of the others. The output column is what a module's proof
+must constrain. Inputs from untrusted parts may be \emph{anything}, and the statements must hold for all of them.
+
+\begin{table}[p]
+  \centering
+  \caption{The modules to be proven, and seL4. ``U'' marks inputs that an attacker may choose freely.}
+  \label{tab:modules}
+  \footnotesize
+  \setlength{\tabcolsep}{4pt}
+  \begin{tabular}{L{1.9cm}L{4.5cm}L{4.4cm}L{4.1cm}}
+    \toprule
+    Module & Input & Output & What its proof must show \\
+    \midrule
+    API front end &
+      U: an action (cluster, operation, object ID, version, action ID, content) with a signature.\newline
+      The state of the log. &
+      An $\entry{Owner}$ entry for the log, or a refusal. &
+      An action is accepted only if the object's own owner signed it, its ID is unused and its version is current
+      (O1). Only admitted keys create objects (O11). \\\addlinespace[4pt]
+    Replicated log &
+      Entries proposed by the proven modules. Messages between replicas. &
+      One committed sequence of entries; its state; for a conditional entry, accepted or refused. &
+      All replicas agree on one history, and a read sees everything committed before it (O2). \\\addlinespace[4pt]
+    Controllers &
+      The state of the log. &
+      $\entry{Instance}$ (a new run of a pod) and $\entry{Retire}$ entries. &
+      Instances come only from live objects at their current version, never more than declared (O3).
+      \\\addlinespace[4pt]
+    Placement checker &
+      U: a proposal ``instance $p$ on node $n$'' from the scheduler.\newline
+      The state, with capacities. &
+      $\entry{Place}(p,n)$, or a refusal. &
+      The node is admitted, capacity is respected and the pod's constraints hold (O4). \\\addlinespace[4pt]
+    Node agent &
+      The committed log. Results and exit status from the VM manager. &
+      $\entry{Started}$ and $\entry{Connected}$ entries; calls to the VM manager; the table of who may use which
+      network or volume; signed requests passed into a pod. &
+      Pods start and connect only after an accepted entry (O5, O9). Shell, log and debug requests enter a pod only
+      if signed and logged, and at most once (P6, O6). \\\addlinespace[4pt]
+    VM manager &
+      Calls from the node agent: create, destroy, assign, bind.\newline
+      U: device commands proposed by the node VM.\newline
+      U: \texttt{attest(data)} from a pod. &
+      seL4 calls that set up memory, virtual processors and device access; accepted device commands; a status
+      without memory content; a signed report of what was loaded. &
+      Each pod gets only its own memory and devices (P2, P4, P8). Memory is wiped before reuse (P3). Reports
+      are honest (P7). \\\addlinespace[4pt]
+    Crypto component &
+      Control messages and log blocks in plain text. The table of who may use what.\newline
+      U: packets and blocks from the node VM. &
+      Ciphertext; keys for virtual functions, through the VM manager; verified plain text, or nothing. &
+      Keys and plain text never reach the node VM. Forged, repeated or outdated data is refused (P5, O7).
+      \\\addlinespace[4pt]
+    seL4 (exists) &
+      U: kernel calls from every component, with its capabilities. &
+      A change of memory mappings, capabilities or messages, or an error. &
+      A component changes and learns only what its capabilities allow (P1). \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+\begin{table}[t]
+  \centering
+  \caption{The modules that are not proven, and the worst they can do.}
+  \label{tab:untrusted}
+  \footnotesize
+  \setlength{\tabcolsep}{4pt}
+  \begin{tabular}{L{2.9cm}L{3.9cm}L{3.9cm}L{4.2cm}}
+    \toprule
+    Module & Input & Output & If it is hostile \\
+    \midrule
+    Scheduler & Resource requests, constraints, capacities & Proposed placements & Pods wait, or run on
+      a poor but permitted node \\\addlinespace[2pt]
+    Node VM & Ciphertext of the control plane; device registers & Packets and blocks; proposed device commands &
+      Data is lost or delayed; pods do not start \\\addlinespace[2pt]
+    VM monitor, guest kernel, in-pod agent & The pod's own memory; signed requests & Arbitrary &
+      Its own pod is lost, but no other \\\addlinespace[2pt]
+    Key broker (one per owner, runs as a pod) & A pod's attestation report & Secrets, encrypted to that pod &
+      The secrets of its own owner are exposed \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+\paragraph{Narrow channels.}
+Two modules can exchange information only over a channel listed in the specification, for example ``node agent to
+VM manager: create, destroy, assign, bind'' or ``VM manager to node agent: results, without memory content''. The
+separation statement must allow exactly these channels. An unlisted channel would make the proof fail, and a listed
+one that nobody needs would weaken the theorem.
+
+\paragraph{Secrets.}
+Manifests and the log hold only \emph{references} to secrets. When a pod has started, it asks the VM manager for a
+report that names the loaded kernel, image and policy. The owner's key broker checks the report and encrypts the
+secrets to this pod. No platform module sees them in plain text.
+
+\paragraph{Size.}
+We estimate 20{,}000 to 40{,}000 lines for the orchestrator core and a few thousand each for the VM manager and
+the node agent. These are estimates, not measurements. Upstream Kubernetes has millions.
+
+% ---------------------------------------------------------------------------
+\section{The Proof, Its Inputs and Outputs}
+\label{sec:proof}
+
+\subsection{One layer}
+
+The proof is built in layers. Figure~\ref{fig:onelayer} shows one of them as a function: what goes in, and what
+comes out.
+
+\begin{figure}[h]
+  \centering
+  \begin{tikzpicture}[x=1cm,y=1cm]
+    \node[prove, minimum width=3.4cm, minimum height=3.6cm] (p) at (0,0) {\textbf{Proof of layer $i$}\\[3pt]checked by a\\proof assistant};
+    \node[box, text width=4.1cm, align=left] (i1) at (-5.3,1.3) {\textbf{Statements} of this layer, reviewed by people};
+    \node[box, text width=4.1cm, align=left] (i2) at (-5.3,0.0) {\textbf{Model} of this layer and, later, its \textbf{code}};
+    \node[box, text width=4.1cm, align=left] (i3) at (-5.3,-1.3) {\textbf{Basis}: the theorems exported by the layers below};
+    \node[box, text width=4.1cm, align=left] (o1) at (5.3,1.3) {\textbf{Basis} for the layers above: a few theorems};
+    \node[box, text width=4.1cm, align=left] (o2) at (5.3,0.0) {\textbf{Hypotheses} still needed, to be proven by a lower layer};
+    \node[box, text width=4.1cm, align=left] (o3) at (5.3,-1.3) {If it fails: an \textbf{attack}, or a \textbf{rule} missing in the design};
+    \foreach \n in {i1,i2,i3} \draw[ar] (\n.east) -- (\n.east -| p.west);
+    \foreach \n in {o1,o2,o3} \draw[ar] (\n.west -| p.east) -- (\n.west);
+  \end{tikzpicture}
+  \caption{Inputs (left) and outputs (right) of the proof of one layer.}
+  \label{fig:onelayer}
+\end{figure}
+
+\paragraph{Inputs.}
+Two of the three inputs need human judgement. The \emph{statements} must say what we really want, and the
+\emph{model} must match the specification. No proof assistant can check either, so both are kept short. The third
+input, the \emph{basis}, was itself proven.
+
+\paragraph{Outputs.}
+A successful proof gives theorems, and these are all that the layers above may use. It also makes explicit what it
+could not prove itself: every remaining hypothesis is a task for a layer below. A failed proof is an output as
+well. In our experience it usually names a rule that the design forgot (Section~\ref{sec:findings}).
+
+\subsection{All layers}
+
+\begin{table}[t]
+  \centering
+  \caption{The seven layers. Each takes the outputs of lower layers as input. The output of L6 is the goal.}
+  \label{tab:layers}
+  \footnotesize
+  \setlength{\tabcolsep}{4pt}
+  \begin{tabular}{L{2.5cm}L{4.5cm}L{7.7cm}}
+    \toprule
+    Layer & Input & Output (its basis) \\
+    \midrule
+    L0 Environment & Documentation of hardware and cryptography & The assumptions of
+      Appendix~\ref{app:assumptions}, the only unproven statements \\\addlinespace[3pt]
+    L1 Kernel & L0; seL4's proofs, to be extended to the SMMU & Every kernel call does exactly what its
+      specification says. No device or component reaches kernel memory. For each component: what it can observe.
+      \\\addlinespace[3pt]
+    L2 Separation & L1; VM manager & A node is a set of domains that interact only through the listed channels,
+      while pods come and go (P1--P4, P8). \\\addlinespace[3pt]
+    L3 Protected data & L2; crypto component, VM manager & Private and authentic networks, volumes and node links,
+      for a given table of keys and members; honest attestation (P5, P7, O7). \\\addlinespace[3pt]
+    L4 Cluster state & L3; orchestrator core & One history that contains only permitted entries (O1--O4, O11).
+      \\\addlinespace[3pt]
+    L5 Node control & L2--L4; node agent, crypto component & Nodes do only what the history allows (O5, O6, O9,
+      O10, P6). \\\addlinespace[3pt]
+    L6 End to end & L1--L5 & The properties of Table~\ref{tab:goals} for the whole cluster (O8). \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+Table~\ref{tab:layers} lists the layers. Four rules keep the composition honest.
+\begin{enumerate}
+\item \textbf{Only L0 assumes.} Every hypothesis of a higher layer must become a theorem of a lower one. The
+  assumptions are therefore in one place, and few.
+\item \textbf{Only the basis is visible.} A proof never uses internals of a lower layer. A layer can change, or use
+  a different proof tool, without affecting the others. If a basis is copied into another tool, the copy is an
+  assumption that a person checks.
+\item \textbf{What a component can observe is derived, not chosen.} Separation says ``nothing that B observes
+  depends on A''. If we simply wrote down what B observes and forgot a register, the theorem would be worthless, and
+  nobody would notice. So the layer below must export each component's view, with a proof that the component's
+  behaviour depends on nothing else.
+\item \textbf{The code has no way down except the basis.} Restricting the proof is not enough. If the node agent
+  held a capability to a pod's memory, every proof could hold while the code bypasses the VM manager. Two proofs
+  exclude this. The refinement proof gives the code a semantics whose only effects are the basis operations, and the
+  layer below shows that each component holds exactly the capabilities of its interface.
+\end{enumerate}
+
+\paragraph{Two loops.}
+The crypto component needs to know which pods and machines are members, which the log decides, while the log needs
+protected messages. Likewise, the log assumes that all replicas run proven software, which machine admission
+ensures. Both loops are to be closed by induction over time: a guarantee up to step $i$ is used only to prove the
+others at step $i+1$.
+
+\subsection{How a statement is worked on}
+\label{sec:steps}
+
+\begin{enumerate}
+\item \textbf{Specify.} Write the rule in plain mathematics.
+\item \textbf{Search.} Build a small model and visit all of its states with qedsweeper~\cite{qedsweeper}.
+  \emph{Input:} the model and a property. \emph{Output:} ``proven'', with a list of all states that a separate
+  checker confirms, or an attack as a list of steps. Each rule is also switched off once, to see whether it is
+  needed.
+\item \textbf{Prove for any size.} \emph{Input:} the rules as an Isabelle/HOL~\cite{nipkow02isabelle} model without
+  bounds. \emph{Output:} theorems for any number of owners, pods and nodes.
+\item \textbf{Prove the code.} \emph{Input:} the code and the model of step~3. \emph{Output:} a refinement theorem:
+  every behaviour of the code is one of the model. This step has not started for our own components.
+\end{enumerate}
+Steps 2 and 3 complement each other. A search takes seconds to minutes, so many variants can be tried, but it
+covers only small sizes. The proof covers all sizes and forces every rule to be written down.
+
+% ---------------------------------------------------------------------------
+\section{Result 1: The Control Plane}
+\label{sec:control}
+
+\subsection{Model}
+
+The cluster is a \emph{log}, a list of entries. The state $\mathit{state}(L)$ is the result of applying the entries
+of $L$ in order. It holds all objects with owner, version and content, the used action IDs, and the instances with
+their placement. A partial function
+\[
+  \mathit{accept} : \mathit{State} \times \mathit{Entry} \rightharpoonup \mathit{State}
+\]
+gives the next state or refuses the entry. The \emph{input} of the model is any sequence of proposed entries, by
+anyone, in any order, repeated as often as the attacker likes. The \emph{output} is the set of valid logs, and the
+set of runs of the node agents on them. The entries are:
+\begin{center}\small
+\begin{tabular}{ll}
+  \toprule
+  Entry & Accepted only if, in the state at its position, \\
+  \midrule
+  $\entry{Owner}(a,\mathit{sig})$ & signer, action ID, version and kind of object are right \\
+  $\entry{Instance}(p,s)$ & object $s$ is live and its limit is not reached \\
+  $\entry{Place}(p,n)$ & node $n$ is approved and has room for $p$ \\
+  $\entry{Retire}(p)$ & $p$ exists and has not been retired \\
+  $\entry{Started}(p,n)$ & $p$ is placed on $n$, not retired, not started before, and made from the \\
+    & current version of a live object \\
+  $\entry{Connected}(p,r,n)$ & network or volume $r$ is live, $p$ declares it, and $r$'s owner agrees; $p$ is \\
+  & placed on $n$, not retired, and made from the current version of a live object \\
+  $\entry{Admitted}(h)$ & the cluster owner's approval of machine $h$ is live \\
+  \bottomrule
+\end{tabular}
+\end{center}
+
+\paragraph{Why conditional entries.}
+In the first version, the node agent read the log, checked that a pod was wanted, and started it. A deletion
+committed in between did not stop the start (Figure~\ref{fig:race}). Now the node agent asks the log to accept
+$\entry{Started}(p,n)$. The log has one order, so the deletion comes either before this entry, which is then
+refused, or after it.
+
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=0.95\linewidth]{figures/race-start.pdf}
+  \caption{The start race, found by exhaustive search. Top: checking first and starting later. Bottom: the start is
+  a conditional log entry (decision D9 in the specification).}
+  \label{fig:race}
+\end{figure}
+
+\subsection{Theorems}
+
+We write $L[k]$ for the entry at position $k$ and $L[0..k)$ for the entries before it. A pod instance is
+\emph{wanted} on a node if the condition of $\entry{Started}$ in the table above holds, apart from ``not started
+before''.
+
+\begin{theorem}[Only wanted pods start, O5]
+In every run, if node $n$ starts instance $p$ when the log has length $t$, then there is a $k<t$ with
+$L[k]=\entry{Started}(p,n)$, and $p$ was wanted on $n$ in $\mathit{state}(L[0..k))$.
+\end{theorem}
+
+\begin{theorem}[No start or connection after a change]
+\label{thm:nochange}
+If $p$ is an instance of object $s$, and $L[j]$ is a later update or deletion of $s$, then every entry
+$\entry{Started}(p,n)$ and $\entry{Connected}(p,r,n)$ is at a position before $j$. The same holds if $L[j]$ is
+$\entry{Retire}(p)$.
+\end{theorem}
+
+\begin{theorem}[Both owners agree, O9]
+In every run, if node $n$ connects instance $p$ to $r$, then an entry $\entry{Connected}(p,r,n)$ was accepted
+before. In the state at its position, $p$ was wanted on $n$, $r$ was live, $p$ declared $r$, and either $p$ and $r$ had the same owner or an
+approval owned by the owner of $r$ was live.
+\end{theorem}
+
+Further theorems say that an action ID is used at most once; that a deleted object never returns; that only its
+owner changes an object; that instance limits and node capacity are respected; that a signed request reaches a pod at
+most once, after it was logged; that cluster keys go only to machines the cluster owner approved; and that each owner
+key is admitted at most once, and never the cluster owner's own. The proof rests on seven invariants. They are facts
+such as ``every approval to use a network is owned by the owner of that network'', which every accepted entry
+preserves.
+
+\paragraph{Pod groups.}
+A group instance is an instance whose source is the pod group and which also has a list of members. It is wanted only
+if the group and every member are live at the version used. The theorems above therefore hold for groups as well. In
+addition, for every run and every pod that runs in a group's VM:
+\begin{itemize}
+  \item the pod names this group and has its owner;
+  \item it is in the member list in the log, and at a position after the start entry of the VM the whole instance was
+    wanted with this pod as a member;
+  \item if the VM was connected to $r$, then at some position with this pod as a member $r$'s owner also owned the
+    group or had approved it as a whole. This covers pods that join the VM after the connection.
+\end{itemize}
+Once an update or deletion of the group or of any member is in the log, the old VM is neither started nor connected,
+and no pod is added to it.
+
+\paragraph{Inputs taken from lower layers.}
+Three hypotheses remain: signatures cannot be forged; the log is one sequence, in which an entry is checked and
+appended in one step; and the node agents follow the rules of the model. The first two belong to the crypto component
+and the log, and the third to the code proof of the node agent. The attestation of a machine that joins is not
+modelled.
+
+% ---------------------------------------------------------------------------
+\section{Result 2: Separation on One Node}
+\label{sec:node}
+
+\subsection{Why a new theorem}
+
+seL4's confidentiality theorem~\cite{murray13infoflow} was made for static systems. By our reading of its sources,
+four of its conditions do not fit: the access policy is fixed from the start; device interrupts are excluded; so are
+the interrupts of a VM's virtual timer; and a component that exchanges data with all pods would merge them into one
+domain. We still have to confirm this reading with seL4 proof experts. qed8s creates and destroys pods all the
+time, so it needs its own theorem.
+
+\subsection{Model}
+
+The state of a node says who holds each memory frame, alone or as a channel between two domains; to which domain each
+device is assigned, and which frames the SMMU lets it reach; and the contents of memory, devices and virtual
+processors. The domains are the pods, the node VM and \emph{Ctl}, which stands for our proven components.
+\begin{itemize}
+\item \textbf{Input from pods and the node VM:} arbitrary code. Each step writes a value that is an arbitrary
+  function of everything the domain can observe, directly or through one of its devices.
+\item \textbf{Input from Ctl:} the operations of the VM manager, in any order: give and take frames, create and
+  remove channels, assign and release devices, map and unmap device memory, set initial registers.
+\item \textbf{Output:} for each domain $u$ and state $s$, its view $\view(s,u)$: the contents and holders of the
+  frames it reaches, its virtual processor and its devices.
+\end{itemize}
+A policy says who may influence whom: Ctl may influence everyone, domains of the same owner may influence each other,
+and nothing else is allowed. The policy is transitive, so no influence between owners can be hidden in a detour.
+
+\subsection{Theorems}
+
+Let $\purge(u,\sigma)$ be the sequence of steps $\sigma$ without the steps of domains that may not influence $u$, and
+let $s_0$ be the initial state.
+
+\begin{theorem}[Confidentiality, P1]
+For every sequence of steps $\sigma$ and every domain $u \neq \mathit{Ctl}$:
+\[
+  \view(\run(\sigma, s_0), u) \;=\; \view(\run(\purge(u,\sigma), s_0), u).
+\]
+\end{theorem}
+
+In words: take any run, delete everything that pods of other owners did, and $u$ sees no difference. This is
+noninterference in the sense of Goguen, Meseguer and Rushby~\cite{goguen82,rushby92}, for a system whose pods,
+channels and devices change at runtime. Two more theorems say that a step of a domain changes only what the domain can
+reach (integrity), and that the rules of the VM manager always hold (P2--P4): a frame is private or a channel, never
+both; kernel memory is never given out; a free frame holds zeros; and a device reaches only frames of its own domain.
+
+The proof shows why these rules are needed. A frame given to a pod may have belonged to another owner's pod; the two
+runs agree on its content only because it was wiped. A device writes to memory without asking the kernel; this stays
+within its domain only because of the SMMU.
+
+\subsection{What the model leaves out}
+\label{sec:leftout}
+
+\begin{itemize}
+\item \textbf{The real kernel.} That seL4 and the VM manager implement this model is not proven. This is the largest
+  open task.
+\item \textbf{Channels into Ctl.} In the model, no domain influences Ctl, and Ctl never reads memory. The real design
+  has such channels: a pod asks for a report, and its session data goes to the node agent. They must be added.
+\item \textbf{A node VM shared by owners.} The model allows channels only between domains that may influence each
+  other. It matches pods with their own virtual functions, not the older path through the node VM.
+\item \textbf{SR-IOV devices.} That a device keeps its virtual functions apart is an assumption about hardware.
+\item \textbf{Interrupts and timing.}
+\end{itemize}
+
+% ---------------------------------------------------------------------------
+\section{Errors Found in the Design}
+\label{sec:findings}
+
+Table~\ref{tab:findings} lists the design errors found so far. All were in rules that read correctly.
+
+\begin{table}[t]
+  \centering
+  \caption{Errors found in the design before any code existed.}
+  \label{tab:findings}
+  \footnotesize
+  \setlength{\tabcolsep}{4pt}
+  \begin{tabular}{rL{5.6cm}L{3.2cm}L{5.0cm}}
+    \toprule
+    & Error & Found by & Fix \\
+    \midrule
+    1 & A pod starts after its deletion was committed & search & conditional entry $\entry{Started}$
+      \\\addlinespace[2pt]
+    2 & A pod is connected after the approval was withdrawn & search & conditional entry $\entry{Connected}$
+      \\\addlinespace[2pt]
+    3 & An owner updates its own pod into an approval for another owner's network & failed Isabelle proof &
+      an update keeps the kind of object \\\addlinespace[2pt]
+    4 & The cluster owner admits its own key and then owns pods & failed Isabelle proof & this key is never
+      admitted \\\addlinespace[2pt]
+    5 & A machine is admitted after its approval was withdrawn & stating the theorem & conditional entry
+      $\entry{Admitted}$ \\\addlinespace[2pt]
+    6 & The shared node VM can tell one owner whether another sends, despite encryption & search & a virtual
+      function per pod \\\addlinespace[2pt]
+    7 & A wrong device binding also delivers the matching key, so encryption protects nothing & search & keys come
+      from the approval table, never from the proposed command \\\addlinespace[2pt]
+    8 & A pod can be connected to a network after its \emph{own} deletion & reviewing the model for this paper &
+      $\entry{Connected}$ also requires that the pod is wanted \\\addlinespace[2pt]
+    9 & A pod group can get more members than its owner signed, and more than one VM & modelling groups in Isabelle &
+      the log checks both limits \\\addlinespace[2pt]
+    10 & O5 allows a killed pod to be started again from its old entry, after its deletion & modelling groups in
+      Isabelle & an instance is started at most once \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+\paragraph{Error 8.}
+The specification said that a pod is not connected after its own deletion. But the rule for $\entry{Connected}$ looked
+only at the network and the approval, not at whether the pod still existed. Isabelle confirmed a valid log in which a
+pod is deleted and retired and then still gets its connection. The small model used for the search did contain the
+missing check, so the search passed. The Isabelle model followed the rule, and its theorem for O9 was correct but said
+nothing about this case. The harm was limited to networks and volumes that the pod had been allowed to use. With the
+added condition, Theorem~\ref{thm:nochange} is proven for any size. The case shows the main remaining risk: a theorem is only as good as its statement, and two models of the same text
+can differ.
+
+\paragraph{Rules that are needed.}
+The searches also switch off one rule at a time. Table~\ref{tab:searches} gives examples; details are in the
+qedsweeper paper~\cite{qedsweeper} for all models but pod groups. Such results tell us which rules the proven core must
+keep.
+
+\begin{table}[t]
+  \centering
+  \caption{Exhaustive searches on small models of qed8s. States: the largest search with all rules in place, where
+  every property is proven.}
+  \label{tab:searches}
+  \footnotesize
+  \setlength{\tabcolsep}{4pt}
+  \begin{tabular}{L{3.0cm}rL{9.4cm}}
+    \toprule
+    Model & States & Examples of rules whose removal gives an attack \\
+    \midrule
+    Pod life cycle & 45{,}621 & object IDs are never reused; every start gets a new instance ID; delivered requests
+      are remembered \\\addlinespace[2pt]
+    Joining a network & 2{,}126 & the approval is signed by the network's owner \\\addlinespace[2pt]
+    Pod groups & 336{,}433 & all pods of a group have one owner; an approval names the whole group; a removed pod
+      stops the whole VM \\\addlinespace[2pt]
+    VMs at runtime & 72{,}772 & memory is zeroed; each pod slot has its own memory region; components hold only the
+      capabilities of their interface \\\addlinespace[2pt]
+    Virtual functions & 357{,}944 & bindings and device memory mappings are checked; a function is reset before reuse
+      \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+% ---------------------------------------------------------------------------
+\section{Status and Open Problems}
+\label{sec:open}
+
+Table~\ref{tab:status} gives the status of each statement. \textbf{No statement is proven for code of qed8s.} The
+Isabelle theories have about 3{,}300 lines, contain no unfinished proofs, and build in about one minute.
+
+\begin{table}[t]
+  \centering
+  \caption{Status of the statements at the level of the design. \emph{Any size}: proven in Isabelle/HOL on a model.
+  \emph{Small}: proven by exhaustive search on a small model. A check mark covers the statement except for what the
+  last column names.}
+  \label{tab:status}
+  \footnotesize
+  \setlength{\tabcolsep}{4pt}
+  \begin{tabular}{lL{4.3cm}ccL{5.8cm}}
+    \toprule
+    & Statement & Any size & Small & Open at the design level \\
+    \midrule
+    P1 & kernel separation & \checkmark & \checkmark & interrupts; channels into Ctl \\
+    P2, P3 & own memory only; wiped & \checkmark & \checkmark & \\
+    P4 & devices confined & \checkmark & \checkmark & flushing the SMMU's cached translations \\
+    P5 & protected data & & & all \\
+    P6, O6 & signed requests only & \checkmark & \checkmark & \\
+    P7 & honest attestation & & & all \\
+    P8 & device binding & & \checkmark & any size \\
+    O1 & one signature, one action & \checkmark & \checkmark & \\
+    O2 & one history & & & all; existing proofs may be reused \\
+    O3 & controllers & \checkmark & & liveness \\
+    O4 & placement & \checkmark & & constraints other than capacity \\
+    O5 & only wanted pods start & \checkmark & \checkmark & that the pod gets exactly the declared resources \\
+    O7 & protected control plane & & & all \\
+    O8 & end to end & & & all \\
+    O9 & networks and volumes & \checkmark & \checkmark & use of keys \\
+    O10 & machine admission & \checkmark & & attestation \\
+    O11 & owner admission & \checkmark & & \\
+    O13 & pod groups & \checkmark & \checkmark & \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+\paragraph{Devices and the SMMU.}
+seL4's proofs do not cover the SMMU, the unit that limits which memory a device can reach. Without it, a hostile
+driver VM could use a device to overwrite any memory, including the kernel's. This blocks the main claim for every
+pod. We have started to extend seL4's abstract specification with the SMMU. Isabelle accepts the extended
+specification, but the proofs about it are still to be done.
+
+\paragraph{Interrupts.}
+seL4's theorem excludes them, and guests need them. A small model suggests replacing ``no interrupts'' by ``only
+interrupts of the VM that is running''. For device interrupts this would need a change in the
+kernel~\cite{qedsweeper}.
+
+\paragraph{One core, small boards.}
+The verified configurations cover one core, and the Arm machines on seL4's hardware list are development boards. A
+useful server needs several cores, a port of seL4 and SR-IOV devices. Our first candidate board has no SR-IOV device.
+
+\paragraph{Trusted tools.}
+Compilers are assumed correct. For some platforms, proofs cover seL4's compiled binary, but not yet for 64-bit Arm.
+
+\paragraph{Open design questions.}
+How a new version of the proven software is approved is open. The cluster owner alone must not decide it, because a
+manipulated version could read the pods on its node. Until this is settled, the claims about control and
+confidentiality are incomplete. Also open are how network and volume keys are created and replaced, how a restarted
+replica notices that it was given an old log, and how volumes on virtual functions are protected against old data.
+
+% ---------------------------------------------------------------------------
+\section{Related Work}
+
+\paragraph{Verified kernels and hypervisors.}
+seL4~\cite{klein09sel4,murray13infoflow} is the base of qed8s. CertiKOS has an end-to-end proof of information-flow
+security~\cite{costanzo16certikos}. SeKVM~\cite{li21sekvm} verifies a small core that protects VMs in a retrofitted
+Linux KVM. Closest to our lower layers is the Nitro Isolation Engine~\cite{becker26nitro}, a small component written in
+Rust that isolates VMs on Graviton5 machines of AWS. About 330{,}000 lines of Isabelle/HOL models and proofs establish
+its correctness and the confidentiality and integrity of guests. In isolation it is far ahead of qed8s, and it shows
+both that the approach is realistic and what it costs. The sources we read describe the isolation of VMs, not the
+decision of what runs.
+
+\paragraph{Verified distributed systems.}
+IronFleet~\cite{hawblitzel15ironfleet} and the Raft proof in Verdi~\cite{woos16raft} verified implementations of
+consensus protocols, which O2 needs. Anvil~\cite{sun24anvil} verifies Kubernetes controllers, including that they
+eventually reach the declared state, which O3 needs. EverCrypt~\cite{protzenko20evercrypt} provides verified
+cryptography. qed8s intends to build on such results.
+
+\paragraph{Distrusting the orchestrator.}
+Parma~\cite{johnson23parma} runs a group of containers in a hardware-protected VM and enforces an execution policy that
+is part of the attestation, so that the host cannot change what runs inside. This protects against the operator today,
+which qed8s does not, and it rests on processor firmware and on the software inside the protected VM. qed8s goes the
+other way: it aims to prove the software around the pod first and leaves memory encryption for later. Firmware for such
+VMs can be verified as well, as shown for Arm~\cite{li22cca}, and Komodo~\cite{ferraiuolo17komodo} did so for enclaves.
+
+\paragraph{What we add.}
+The parts above exist separately. We know of no system in which one proof reaches from the owner's signature through
+the orchestrator to the kernel, and qed8s does not have this proof yet either. Our contribution so far is the
+decomposition that should make it possible, with design proofs for the control plane and for one node.
+
+% ---------------------------------------------------------------------------
+\section{Conclusion}
+
+qed8s turns the question ``is this container platform secure?'' into a chain of small questions, each with explicit
+inputs and outputs: for modules, what they accept and what they may emit; for proofs, what they assume and what they
+export. Untrusted software may propose anything, and small modules decide. The safety rules of the control plane are
+proven for any size, and so is the separation of pods on a model of one node. The work has already paid off: it found
+ten design errors while a fix was still an edit in a text.
+
+The next steps are the proofs for the SMMU in seL4, the link between the node model and the real kernel, and a first
+prototype that starts a pod from a signed manifest. qed8s is open source under Apache-2.0 or MIT:
+\url{https://github.com/coolartifacts/qed8s}. Criticism of the statements is as welcome as help with the proofs,
+because a wrong statement is the one error that no proof will find.
+
+% ---------------------------------------------------------------------------
+\begin{thebibliography}{99}\small
+\bibitem{becker26nitro} H.~Becker, N.~Chong, R.~Dockins, J.~Grundy, J.~Z.~S.~Hu, I.~Mulder, D.~P.~Mulligan, P.~Mure,
+  B.~Parno, L.~C.~Paulson, K.~Slind. Nitro Isolation Engine: formally verifying a production hypervisor (invited
+  talk). \emph{ITP}, LIPIcs 382, 2026. doi:10.4230/LIPIcs.ITP.2026.1.
+\bibitem{costanzo16certikos} D.~Costanzo, Z.~Shao, R.~Gu. End-to-end verification of information-flow security for C
+  and assembly programs. \emph{PLDI}, 2016.
+\bibitem{ferraiuolo17komodo} A.~Ferraiuolo, A.~Baumann, C.~Hawblitzel, B.~Parno. Komodo: using verification to
+  disentangle secure-enclave hardware from software. \emph{SOSP}, 2017.
+\bibitem{goguen82} J.~A.~Goguen, J.~Meseguer. Security policies and security models. \emph{IEEE Symposium on Security
+  and Privacy}, 1982.
+\bibitem{hawblitzel15ironfleet} C.~Hawblitzel et al. IronFleet: proving practical distributed systems correct.
+  \emph{SOSP}, 2015.
+\bibitem{johnson23parma} M.~A.~Johnson, S.~Volos, K.~Gordon, S.~T.~Allen, C.~M.~Wintersteiger, S.~Clebsch, J.~Starks,
+  M.~Costa. Parma: confidential containers via attested execution policies. 2023. arXiv:2302.03976.
+\bibitem{klein09sel4} G.~Klein et al. seL4: formal verification of an OS kernel. \emph{SOSP}, 2009.
+\bibitem{li21sekvm} S.-W.~Li, X.~Li, R.~Gu, J.~Nieh, J.~Z.~Hui. A secure and formally verified Linux KVM hypervisor.
+  \emph{IEEE Symposium on Security and Privacy}, 2021.
+\bibitem{li22cca} X.~Li, X.~Li, C.~Dall, R.~Gu, J.~Nieh, Y.~Sait, G.~Stockwell. Design and verification of the Arm
+  Confidential Compute Architecture. \emph{OSDI}, 2022.
+\bibitem{murray13infoflow} T.~Murray, D.~Matichuk, M.~Brassil, P.~Gammie, T.~Bourke, S.~Seefried, C.~Lewis, X.~Gao,
+  G.~Klein. seL4: from general purpose to a proof of information flow enforcement. \emph{IEEE Symposium on Security
+  and Privacy}, 2013. doi:10.1109/SP.2013.35.
+\bibitem{nipkow02isabelle} T.~Nipkow, L.~C.~Paulson, M.~Wenzel. \emph{Isabelle/HOL: A Proof Assistant for Higher-Order
+  Logic}. LNCS 2283, Springer, 2002.
+\bibitem{protzenko20evercrypt} J.~Protzenko et al. EverCrypt: a fast, verified, cross-platform cryptographic provider.
+  \emph{IEEE Symposium on Security and Privacy}, 2020.
+\bibitem{qedsweeper} M.~Grau Stenzel. qedsweeper: exhaustive state sweeps on the GPU, confirmed by a checker proven in
+  Isabelle. Draft, 2026. \url{https://github.com/coolartifacts/qedsweeper}.
+\bibitem{rushby92} J.~Rushby. Noninterference, transitivity, and channel-control security policies. Technical report
+  CSL-92-02, SRI International, 1992.
+\bibitem{sel4configs} seL4 documentation. Verified configurations.
+  \url{https://docs.sel4.systems/projects/sel4/verified-configurations.html}, read in December 2026.
+\bibitem{sun24anvil} X.~Sun, W.~Ma, J.~T.~Gu, Z.~Ma, T.~Chajed, J.~Howell, A.~Lattuada, O.~Padon, L.~Suresh,
+  A.~Szekeres, T.~Xu. Anvil: verifying liveness of cluster management controllers. \emph{OSDI}, 2024.
+\bibitem{woos16raft} D.~Woos, J.~R.~Wilcox, S.~Anton, Z.~Tatlock, M.~D.~Ernst, T.~Anderson. Planning for change in a
+  formal verification of the Raft consensus protocol. \emph{CPP}, 2016. doi:10.1145/2854065.2854081.
+\end{thebibliography}
+
+\clearpage
+\appendix
+% ---------------------------------------------------------------------------
+\section{The Statements}
+\label{app:statements}
+
+Short forms. The specification has the precise versions.
+
+\begin{center}\footnotesize
+\begin{tabular}{lL{10.4cm}L{3.2cm}}
+  \toprule
+  ID & Statement & Module \\
+  \midrule
+  P1 & A component changes and learns only what its capabilities and the listed channels allow. & seL4 \\
+  P2 & A pod gets only its own memory, virtual processors and channels. The node VM never gets pod memory. & VM
+       manager \\
+  P3 & Memory holds zeros before another domain can reach it. & VM manager, seL4 \\
+  P4 & A device reaches only memory of the domain it is assigned to, and is reset before reassignment. & VM manager,
+       seL4 \\
+  P5 & Data on platform networks and volumes is encrypted and authenticated. The node VM never holds keys. Old data is
+       refused. & Crypto component \\
+  P6 & A shell, log or debug request enters a pod only if the pod's owner signed it, and at most once. & Node agent \\
+  P7 & An attestation report states exactly what was loaded into the pod at its start. & VM manager \\
+  P8 & A virtual function is bound only to networks and volumes that its pod may use, and holds only their keys. & VM
+       manager, crypto component \\\addlinespace[3pt]
+  O1 & A signature authorizes one action on an object of its signer, once. & API front end, log \\
+  O2 & All replicas agree on one history. Committed entries are not lost. & Log \\
+  O3 & Instances come only from live, signed objects, within their limits. Eventually the declared state is reached. &
+       Controllers \\
+  O4 & Every placement respects capacity and constraints. & Placement checker \\
+  O5 & A node starts only pods the log allows, with exactly the declared resources. & Node agent, log \\
+  O6 & A request is in the log before it reaches a pod. & Node agent, log \\
+  O7 & Control messages and log storage are private and authentic. Replay and rollback are detected. & Crypto
+       component, log \\
+  O8 & Together, the statements imply the properties of Table~\ref{tab:goals}. & Composition \\
+  O9 & A pod uses a network or volume only if both owners agreed, and is not connected again after a withdrawal or its own deletion. & Node
+       agent, API front end, crypto component \\
+  O10 & A machine gets keys, data or pods only after approval and attestation. & API front end, crypto component \\
+  O11 & Only admitted keys own objects. Each key is admitted once. The cluster owner's key gives no access to pods. &
+       API front end, log \\\addlinespace[3pt]
+  O13 & Pods share a VM only within a group signed by the owner of all of them. Approvals name the whole group. & API
+       front end, log, node agent, VM manager \\
+  \bottomrule
+\end{tabular}
+\end{center}
+
+\section{The Assumptions}
+\label{app:assumptions}
+
+These are the inputs of the whole proof that nobody proves in it (layer L0).
+
+\begin{enumerate}\small
+\item The processor, memory, SMMU and interrupt controller behave as documented.
+\item Firmware below seL4 does not interfere and starts the measured software.
+\item seL4's proofs hold for the deployed configuration. Its boot code, assembly, cache and TLB handling are correct.
+\item seL4's functional correctness and integrity proofs can be used for a system that changes at runtime. This is to
+  be confirmed with seL4 proof experts.
+\item Compilers, linkers and proof checkers are correct.
+\item A device reset works as documented, including clearing device memory.
+\item The signature, hash and encryption schemes are secure.
+\item Owners and the cluster owner keep their signing keys safe, and the hardware keeps a node's attestation key safe.
+\item Random numbers are sound.
+\item At most $f$ of $2f+1$ log replicas fail at the same time, and they fail by stopping.
+\item An SR-IOV device keeps its virtual functions apart.
+\item Encryption in such a device uses exactly the keys loaded for each function and does not reveal them.
+\end{enumerate}
+Timing and other side channels are excluded.
+
+\end{document}

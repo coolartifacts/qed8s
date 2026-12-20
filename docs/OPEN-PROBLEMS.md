@@ -10,9 +10,9 @@ Each problem keeps its original ID from the other documents in brackets, for exa
 
 ### OP1. Confidentiality between pods created at runtime (G5, D8)
 
-**Status:** direction chosen: our own proof. **Help wanted from:** seL4 proof experts.
+**Status:** our own theorem is proven in Isabelle on an abstract model of one node ([DESIGN-PROOFS.md](DESIGN-PROOFS.md) section 5). Open: that seL4 and the VM manager implement this model. **Help wanted from:** seL4 proof experts.
 
-seL4's confidentiality theorem assumes a fixed system. qed8s creates and deletes pods while running, so we plan our own theorem on top of seL4's functional correctness. Details are in [platform coverage, G5](platform-coverage.md#g5-the-confidentiality-proof-does-not-fit-qed8s). Before we start, we would like experts to check our reading of the existing proofs:
+seL4's confidentiality theorem assumes a fixed system. qed8s creates and deletes pods while running, so we need our own theorem, to be connected to seL4 through its functional correctness proof. Details are in [platform coverage, G5](platform-coverage.md#g5-the-confidentiality-proof-does-not-fit-qed8s). Before we connect the two, we would like experts to check our reading of the existing proofs:
 
 1. Does the infoflow theorem rule out such a system, because it assumes one fixed policy and `domain_sep_inv False`, which also keeps the virtual timer and vGIC maintenance interrupts inactive?
 2. If a component shares memory in both directions with all VMs, do the rules of `subjectReads` connect all VMs, so that the theorem says nothing about separation between them? Is there a better way to model such a component?

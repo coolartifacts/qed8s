@@ -207,6 +207,8 @@ Decided on 16 December 2026:
 3. One core per node is acceptable for the first proven release.
 4. G5 is closed with our own confidentiality proof, as the main result of the separation layer (`SPEC.md` section 8.3).
 
+Progress on 19 December 2026: the confidentiality proof and P2 to P4 are proven in Isabelle on an abstract model of one node with pods, channels and devices created at runtime and DMA through the SMMU (`proofs/Node.thy`). Open for G1 and G5: proving that seL4, extended to the SMMU, and the VM manager implement that model, and interrupts (G5 reasons 2 and 3).
+
 Still open: whether confidential pods move to Arm CCA or wait for x86.
 
 ## Sources

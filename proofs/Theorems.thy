@@ -107,7 +107,7 @@ section \<open>What each entry changes\<close>
 
 definition same_rest :: "state \<Rightarrow> state \<Rightarrow> bool" where
   "same_rest S S' \<longleftrightarrow> inst S' = inst S \<and> retired S' = retired S \<and> placed S' = placed S \<and>
-    started S' = started S"
+    started S' = started S \<and> membs S' = membs S \<and> conn S' = conn S"
 
 lemma create_frame: "create_step P S a k k' c = Some S' \<Longrightarrow>
     same_rest S S' \<and> used S' = insert (aid a) (used S) \<and> execs S' = execs S"
@@ -155,6 +155,24 @@ lemma instance_frame:
     card (active S s (ver x)) < limit (cont x) \<and> S' = S\<lparr>inst := (inst S)(p \<mapsto> (s, ver x, sp))\<rparr>"
   using assms by (auto split: option.splits if_splits prod.splits)
 
+lemma group_frame:
+  assumes "accept_entry P S (GroupInstance g s M) = Some S'"
+  shows "\<exists>x sp. inst S g = None \<and> obj S s = Some x \<and> live x \<and> spec_of (cont x) = Some sp \<and>
+    is_group (cont x) \<and> card (active S s (ver x)) < limit (cont x) \<and>
+    distinct (map fst M) \<and> length M \<le> max_members (cont x) \<and>
+    (\<forall>(m, w) \<in> set M. current S m w \<and> names S m s) \<and>
+    S' = S\<lparr>inst := (inst S)(g \<mapsto> (s, ver x, sp)), membs := (membs S)(g := map_of M)\<rparr>"
+  using assms by (simp split: option.splits if_splits)
+
+lemma member_frame:
+  assumes "accept_entry P S (Member m g n) = Some S'"
+  shows "\<exists>s v sp y. inst S g = Some (s, v, sp) \<and> obj S m = Some y \<and> live y \<and> names S m s \<and>
+    desired S n g \<and> membs S g m = None \<and>
+    (\<forall>x. obj S s = Some x \<longrightarrow> card (dom (membs S g)) < max_members (cont x)) \<and>
+    (\<forall>r \<in> conn S g. joined S g r) \<and>
+    S' = S\<lparr>membs := (membs S)(g := (membs S g)(m \<mapsto> ver y))\<rparr>"
+  using assms by (simp split: option.splits if_splits prod.splits)
+
 lemma place_frame:
   assumes "accept_entry P S (Place p n) = Some S'"
   shows "\<exists>s v sp. inst S p = Some (s, v, sp) \<and> p \<notin> retired S \<and> placed S p = None \<and>
@@ -172,7 +190,9 @@ lemma started_frame:
   using assms by (auto split: if_splits)
 
 lemma connected_frame:
-  assumes "accept_entry P S (Connected p r n) = Some S'" shows "joined S p r \<and> S' = S"
+  assumes "accept_entry P S (Connected p r n) = Some S'"
+  shows "joined S p r \<and> (connect_wanted P \<longrightarrow> desired S n p) \<and>
+    S' = S\<lparr>conn := (conn S)(p := insert r (conn S p))\<rparr>"
   using assms by (auto split: if_splits)
 
 lemma admitted_frame:
@@ -272,7 +292,19 @@ next
     using started_frame e by blast+
   show ?thesis using I f unfolding inv_struct_def desired_def by auto
 next
-  case (Connected p r n) then show ?thesis using I connected_frame e by blast
+  case (GroupInstance g s M)
+  then obtain x sp where f: "inst S g = None" "obj S s = Some x" "spec_of (cont x) = Some sp"
+    "S' = S\<lparr>inst := (inst S)(g \<mapsto> (s, ver x, sp)), membs := (membs S)(g := map_of M)\<rparr>"
+    using group_frame e by blast
+  show ?thesis using I f unfolding inv_struct_def by (auto simp: domIff)
+next
+  case (Member m g n)
+  then obtain z where "S' = S\<lparr>membs := z\<rparr>" using member_frame e by blast
+  then show ?thesis using I unfolding inv_struct_def by simp
+next
+  case (Connected p r n)
+  then obtain z where "S' = S\<lparr>conn := z\<rparr>" using connected_frame e by blast
+  then show ?thesis using I unfolding inv_struct_def by simp
 next
   case (Admitted h) then show ?thesis using I admitted_frame e by blast
 qed
@@ -379,6 +411,10 @@ proof (cases e)
 next
   case (Instance q s) with instance_frame[OF e[unfolded Instance]] show ?thesis by auto
 next
+  case (GroupInstance g s M) with group_frame[OF e[unfolded GroupInstance]] show ?thesis by auto
+next
+  case (Member m g n) with member_frame[OF e[unfolded Member]] show ?thesis by auto
+next
   case (Place q n) with place_frame[OF e[unfolded Place]] show ?thesis by auto
 next
   case (Retire q) with retire_frame[OF e[unfolded Retire]] show ?thesis by auto
@@ -412,7 +448,7 @@ proof -
   ultimately show ?thesis by auto
 qed
 
-section \<open>O5 and rule 8: no start after a committed delete or update (D9)\<close>
+section \<open>O5, O9 and rule 8: no start or connection after a committed delete or update (D9, D13)\<close>
 
 lemma inst_stays:
   assumes e: "accept_entry P S e = Some S'" and z: "inst S p = Some z"
@@ -421,6 +457,10 @@ proof (cases e)
   case (Owner a k) then show ?thesis using owner_frame e z by (simp add: same_rest_def)
 next
   case (Instance q s) with instance_frame[OF e[unfolded Instance]] z show ?thesis by auto
+next
+  case (GroupInstance g s M) with group_frame[OF e[unfolded GroupInstance]] z show ?thesis by auto
+next
+  case (Member m g n) with member_frame[OF e[unfolded Member]] z show ?thesis by auto
 next
   case (Place q n) then show ?thesis using place_frame[OF e[unfolded Place]] z by auto
 next
@@ -437,8 +477,57 @@ lemma later_inst: "(step P)\<^sup>*\<^sup>* S S' \<Longrightarrow> inst S p = So
   by (induction rule: rtranclp_induct) (auto simp: step_def dest: inst_stays)
 
 text \<open>If the source of instance p is deleted or updated at position j, after p was created
-  from it, then every Started entry for p comes before j. So once a delete or an update is
-  committed, the instances made from the old version are never started again.\<close>
+  from it, then p is not desired in the state at any later position.\<close>
+lemma not_desired_after_change:
+  assumes L: "(L, S) \<in> logs P"
+    and i: "i < length L" "L ! i = Instance p s \<or> L ! i = GroupInstance p s M"
+    and j: "i < j" "j < length L" "L ! j = Owner a key" "aobj a = s"
+           "aop a = Update c \<or> aop a = Delete"
+    and k: "j < k" "(take k L, Sk) \<in> logs P"
+  shows "\<not> desired Sk n p"
+proof
+  assume des: "desired Sk n p"
+  from position[OF L i(1)] obtain Si Si' where
+    pi: "accept_entry P Si (L ! i) = Some Si'" "(take (Suc i) L, Si') \<in> logs P" by auto
+  from i(2) have "\<exists>x sp. inst Si' p = Some (s, ver x, sp) \<and> obj Si' s = Some x"
+  proof
+    assume "L ! i = Instance p s"
+    with pi(1) have "accept_entry P Si (Instance p s) = Some Si'" by simp
+    from instance_frame[OF this] show ?thesis by auto
+  next
+    assume "L ! i = GroupInstance p s M"
+    with pi(1) have "accept_entry P Si (GroupInstance p s M) = Some Si'" by simp
+    from group_frame[OF this] show ?thesis by auto
+  qed
+  then obtain x sp where
+    x: "inst Si' p = Some (s, ver x, sp)" "obj Si' s = Some x" by blast
+  from position[OF L j(2)] j(3) obtain Sj Sj' where
+    pj: "(take j L, Sj) \<in> logs P" "accept_entry P Sj (Owner a key) = Some Sj'"
+        "(take (Suc j) L, Sj') \<in> logs P" by auto
+  have o1: "(step P)\<^sup>*\<^sup>* Si' Sj" using ordered[OF pi(2) pj(1)] j(1) by simp
+  have o2: "(step P)\<^sup>*\<^sup>* Sj' Sk" using ordered[OF pj(3) k(2)] k(1) by simp
+  have "step P Sj Sj'" using pj(2) unfolding step_def by blast
+  with o1 have "(step P)\<^sup>*\<^sup>* Si' Sj'" by (rule rtranclp.rtrancl_into_rtrancl)
+  then have o3: "(step P)\<^sup>*\<^sup>* Si' Sk" using o2 by (rule rtranclp_trans)
+  from later_obj[OF o1 x(2)] obtain y where y: "obj Sj s = Some y" "ver x \<le> ver y" by blast
+  from change_moves[OF pj(2) j(5)] j(4) y(1) obtain y' where
+    y': "obj Sj' s = Some y'" "ver y < ver y' \<or> \<not> live y'" by auto
+  have "inst Sk p = Some (s, ver x, sp)" using later_inst[OF o3 x(1)] .
+  with des obtain z where z: "obj Sk s = Some z" "live z" "ver z = ver x"
+    unfolding desired_def by auto
+  from y'(2) show False
+  proof
+    assume "ver y < ver y'"
+    from later_obj[OF o2 y'(1)] z(1) have "ver y' \<le> ver z" by auto
+    with \<open>ver y < ver y'\<close> y(2) z(3) show False by simp
+  next
+    assume "\<not> live y'"
+    from O1b[OF o2 y'(1) this] z \<open>\<not> live y'\<close> show False by simp
+  qed
+qed
+
+text \<open>Once a delete or an update is committed, the instances made from the old version are never
+  started again: every Started entry for them comes before it.\<close>
 theorem no_start_after_change:
   assumes L: "(L, S) \<in> logs P"
     and i: "i < length L" "L ! i = Instance p s"
@@ -450,36 +539,83 @@ proof (rule ccontr)
   assume "\<not> k < j"
   moreover have "k \<noteq> j" using j(3) k(2) by auto
   ultimately have kj: "j < k" by simp
-  from position[OF L i(1)] i(2) obtain Si Si' where
-    pi: "accept_entry P Si (Instance p s) = Some Si'" "(take (Suc i) L, Si') \<in> logs P" by auto
-  from instance_frame[OF pi(1)] obtain x sp where
-    x: "obj Si s = Some x" "inst Si' p = Some (s, ver x, sp)" "obj Si' s = Some x" by auto
-  from position[OF L j(2)] j(3) obtain Sj Sj' where
-    pj: "(take j L, Sj) \<in> logs P" "accept_entry P Sj (Owner a key) = Some Sj'"
-        "(take (Suc j) L, Sj') \<in> logs P" by auto
   from position[OF L k(1)] k(2) obtain Sk Sk' where
     pk: "(take k L, Sk) \<in> logs P" "accept_entry P Sk (Started p n) = Some Sk'" by auto
-  have o1: "(step P)\<^sup>*\<^sup>* Si' Sj" using ordered[OF pi(2) pj(1)] j(1) by simp
-  have o2: "(step P)\<^sup>*\<^sup>* Sj' Sk" using ordered[OF pj(3) pk(1)] kj by simp
-  have "step P Sj Sj'" using pj(2) unfolding step_def by blast
-  with o1 have "(step P)\<^sup>*\<^sup>* Si' Sj'" by (rule rtranclp.rtrancl_into_rtrancl)
-  then have o3: "(step P)\<^sup>*\<^sup>* Si' Sk" using o2 by (rule rtranclp_trans)
-  from later_obj[OF o1 x(3)] obtain y where y: "obj Sj s = Some y" "ver x \<le> ver y" by blast
-  from change_moves[OF pj(2) j(5)] j(4) y(1) obtain y' where
-    y': "obj Sj' s = Some y'" "ver y < ver y' \<or> \<not> live y'" by auto
   from started_frame[OF pk(2)] have "desired Sk n p" by simp
-  moreover have "inst Sk p = Some (s, ver x, sp)" using later_inst[OF o3 x(2)] .
-  ultimately obtain z where z: "obj Sk s = Some z" "live z" "ver z = ver x"
-    unfolding desired_def by auto
-  from y'(2) show False
+  with not_desired_after_change[OF L i(1) disjI1[OF i(2)] j kj pk(1)] show False by blast
+qed
+
+text \<open>The same for connections (D13): after a committed delete or update of its source, an
+  instance is never connected to a network or volume again.\<close>
+theorem no_connect_after_change:
+  assumes L: "(L, S) \<in> logs P" and cw: "connect_wanted P"
+    and i: "i < length L" "L ! i = Instance p s"
+    and j: "i < j" "j < length L" "L ! j = Owner a key" "aobj a = s"
+           "aop a = Update c \<or> aop a = Delete"
+    and k: "k < length L" "L ! k = Connected p r n"
+  shows "k < j"
+proof (rule ccontr)
+  assume "\<not> k < j"
+  moreover have "k \<noteq> j" using j(3) k(2) by auto
+  ultimately have kj: "j < k" by simp
+  from position[OF L k(1)] k(2) obtain Sk Sk' where
+    pk: "(take k L, Sk) \<in> logs P" "accept_entry P Sk (Connected p r n) = Some Sk'" by auto
+  from connected_frame[OF pk(2)] cw have "desired Sk n p" by simp
+  with not_desired_after_change[OF L i(1) disjI1[OF i(2)] j kj pk(1)] show False by blast
+qed
+
+text \<open>A retired instance stays retired, so it is neither started nor connected again.\<close>
+lemma retired_stays:
+  assumes e: "accept_entry P S e = Some S'" and z: "p \<in> retired S"
+  shows "p \<in> retired S'"
+proof (cases e)
+  case (Owner a k) then show ?thesis using owner_frame e z by (simp add: same_rest_def)
+next
+  case (Instance q s) with instance_frame[OF e[unfolded Instance]] z show ?thesis by auto
+next
+  case (GroupInstance g s M) with group_frame[OF e[unfolded GroupInstance]] z show ?thesis by auto
+next
+  case (Member m g n) with member_frame[OF e[unfolded Member]] z show ?thesis by auto
+next
+  case (Place q n) then show ?thesis using place_frame[OF e[unfolded Place]] z by auto
+next
+  case (Retire q) then show ?thesis using retire_frame[OF e[unfolded Retire]] z by auto
+next
+  case (Started q n) then show ?thesis using started_frame[OF e[unfolded Started]] z by auto
+next
+  case (Connected q r n) then show ?thesis using connected_frame[OF e[unfolded Connected]] z by auto
+next
+  case (Admitted h) then show ?thesis using admitted_frame[OF e[unfolded Admitted]] z by auto
+qed
+
+lemma later_retired: "(step P)\<^sup>*\<^sup>* S S' \<Longrightarrow> p \<in> retired S \<Longrightarrow> p \<in> retired S'"
+  by (induction rule: rtranclp_induct) (auto simp: step_def dest: retired_stays)
+
+theorem nothing_after_retire:
+  assumes L: "(L, S) \<in> logs P"
+    and j: "j < length L" "L ! j = Retire p"
+    and k: "k < length L" "L ! k = Started p n \<or> connect_wanted P \<and> L ! k = Connected p r n"
+  shows "k < j"
+proof (rule ccontr)
+  assume "\<not> k < j"
+  moreover have "k \<noteq> j" using j(2) k(2) by auto
+  ultimately have kj: "j < k" by simp
+  from position[OF L j(1)] j(2) obtain Sj Sj' where
+    pj: "accept_entry P Sj (Retire p) = Some Sj'" "(take (Suc j) L, Sj') \<in> logs P" by auto
+  from position[OF L k(1)] obtain Sk Sk' where
+    pk: "(take k L, Sk) \<in> logs P" "accept_entry P Sk (L ! k) = Some Sk'" by blast
+  from k(2) have "desired Sk n p"
   proof
-    assume "ver y < ver y'"
-    from later_obj[OF o2 y'(1)] z(1) have "ver y' \<le> ver z" by auto
-    with \<open>ver y < ver y'\<close> y(2) z(3) show False by simp
+    assume "L ! k = Started p n"
+    with pk(2) started_frame show ?thesis by metis
   next
-    assume "\<not> live y'"
-    from O1b[OF o2 y'(1) this] z \<open>\<not> live y'\<close> show False by simp
+    assume "connect_wanted P \<and> L ! k = Connected p r n"
+    with pk(2) connected_frame show ?thesis by metis
   qed
+  then have "p \<notin> retired Sk" unfolding desired_def by blast
+  moreover have "p \<in> retired Sj'" using retire_frame[OF pj(1)] by simp
+  moreover have "(step P)\<^sup>*\<^sup>* Sj' Sk" using ordered[OF pj(2) pk(1)] kj by simp
+  ultimately show False using later_retired by blast
 qed
 
 section \<open>O11 and the signers of approvals\<close>
@@ -653,6 +789,10 @@ proof (cases e)
 next
   case (Instance q s) with instance_frame[OF assms(1)[unfolded Instance]] show ?thesis by auto
 next
+  case (GroupInstance g s M) with group_frame[OF assms(1)[unfolded GroupInstance]] show ?thesis by auto
+next
+  case (Member m g n) with member_frame[OF assms(1)[unfolded Member]] show ?thesis by auto
+next
   case (Place q n) with place_frame[OF assms(1)[unfolded Place]] show ?thesis by auto
 next
   case (Retire q) with retire_frame[OF assms(1)[unfolded Retire]] show ?thesis by auto
@@ -737,6 +877,10 @@ proof -
   next
     case (Instance q s) with instance_frame[OF e[unfolded Instance]] show ?thesis by auto
   next
+    case (GroupInstance g s M) with group_frame[OF e[unfolded GroupInstance]] show ?thesis by auto
+  next
+    case (Member m g n) with member_frame[OF e[unfolded Member]] show ?thesis by auto
+  next
     case (Place q m) with place_frame[OF e[unfolded Place]] show ?thesis by auto
   next
     case (Retire q) with retire_frame[OF e[unfolded Retire]] show ?thesis by auto
@@ -801,7 +945,8 @@ fun is_del :: "aid \<Rightarrow> event \<Rightarrow> bool" where
   "is_del r (Deliver n p x) = (x = r)" | "is_del r _ = False"
 
 fun pos_of :: "event \<Rightarrow> nat option" where
-  "pos_of (Connect n p r k) = Some k" | "pos_of (Admit h k) = Some k" | "pos_of _ = None"
+  "pos_of (Connect n p r k) = Some k" | "pos_of (Admit h k) = Some k"
+| "pos_of (Add n g m k) = Some k" | "pos_of _ = None"
 
 definition inv_runs :: "params \<Rightarrow> sys \<Rightarrow> bool" where
   "inv_runs P s \<longleftrightarrow> (log s, st s) \<in> logs P \<and>
@@ -923,6 +1068,23 @@ next
   note D = inv_runsD[OF kill.IH]
   show ?case by (rule inv_runsI) (use D in auto)
 next
+  case (guest_end s n g m)
+  note D = inv_runsD[OF guest_end.IH]
+  show ?case by (rule inv_runsI) (use D in auto)
+next
+  case (add s k m g n)
+  note D = inv_runsD[OF add.IH]
+  have none: "\<forall>x \<in> set (evs s). \<not> pos_of (fst x) = Some k"
+    using D(8) add.hyps(4) by (metis prod.collapse)
+  have cnt: "length (filter (\<lambda>x. pos_of (fst x) = Some k) (evs s)) = 0" using filter_none[OF none] .
+  let ?s = "s\<lparr>consumed := insert k (consumed s), alive := insert (n, g, m) (alive s),
+      evs := evs s @ [(Add n g m k, length (log s))]\<rparr>"
+  show ?case
+  proof (rule inv_runsI)
+    fix k' show "length (filter (\<lambda>x. pos_of (fst x) = Some k') (evs ?s)) \<le> 1"
+      using D(10) cnt by (cases "k' = k") auto
+  qed (use D add.hyps in auto)
+next
   case (deliver s n p r)
   note D = inv_runsD[OF deliver.IH]
   have stp: "started (st s) p = Some n" using D(2) deliver.hyps(2) .
@@ -1002,6 +1164,26 @@ proof -
   with started_frame k show ?thesis by blast
 qed
 
+text \<open>O5, last point: an instance is started at most once, on any node. So a pod or VM that was
+  killed comes back only as a new instance, with a new Started entry.\<close>
+theorem start_once:
+  assumes "s \<in> runs P" shows "length (filter (\<lambda>x. is_start p (fst x)) (evs s)) \<le> 1"
+  using assms
+proof (induction rule: runs.induct)
+  case r0 then show ?case by (simp add: sys0_def)
+next
+  case (start s q n)
+  show ?case
+  proof (cases "q = p")
+    case True
+    with start.hyps(3) have "length (filter (\<lambda>x. is_start p (fst x)) (evs s)) = 0"
+      by (intro filter_none) simp
+    then show ?thesis using True by simp
+  next
+    case False with start.IH show ?thesis by simp
+  qed
+qed simp_all
+
 text \<open>P6 and O6: every exec, log or debug request delivered into a pod is an accepted owner
   action naming that pod instance, committed before the delivery, signed with the key of
   the owner of the pod's source; and each request is delivered at most once, on any node.\<close>
@@ -1032,11 +1214,13 @@ qed
 text \<open>O9: every connection of a pod to a network or volume follows an accepted Connected entry,
   committed before it, at a position where the pod was joined: the resource was live, the pod
   declared it, and either the pod's owner owns the resource, or a live UseApproval for the
-  pod's source was signed by the resource's owner. Each entry is acted on at most once.\<close>
+  pod's source was signed by the resource's owner. With the rule of D13, the pod was also
+  still wanted on that node. Each entry is acted on at most once.\<close>
 theorem O9:
   assumes "s \<in> runs P" "keep_kind P" "no_kc_admit P" "(Connect n p r k, t) \<in> set (evs s)"
   shows "k < t \<and> log s ! k = Connected p r n \<and>
-    (\<exists>Sk src v sp x y. (take k (log s), Sk) \<in> logs P \<and> inst Sk p = Some (src, v, sp) \<and>
+    (\<exists>Sk src v sp x y. (take k (log s), Sk) \<in> logs P \<and>
+       (connect_wanted P \<longrightarrow> desired Sk n p) \<and> inst Sk p = Some (src, v, sp) \<and>
        obj Sk src = Some x \<and> obj Sk r = Some y \<and> live y \<and> is_res (cont y) \<and> r \<in> uses sp \<and>
        (okey x = okey y \<or>
         (\<exists>u z. obj Sk u = Some z \<and> live z \<and> cont z = CUse r src \<and> okey z = okey y)))"
@@ -1047,7 +1231,8 @@ proof -
   have "k < length (log s)" using k(1) D(3)[OF assms(4)] by simp
   from position[OF D(1) this] k(2) obtain Sk Sk' where
     pk: "(take k (log s), Sk) \<in> logs P" "accept_entry P Sk (Connected p r n) = Some Sk'" by auto
-  then have j: "joined Sk p r" using connected_frame by blast
+  then have j: "joined Sk p r" and w: "connect_wanted P \<longrightarrow> desired Sk n p"
+    using connected_frame by blast+
   have own: "\<And>u z r' t'. obj Sk u = Some z \<Longrightarrow> cont z = CUse r' t' \<Longrightarrow>
       \<exists>y. obj Sk r' = Some y \<and> is_res (cont y) \<and> okey y = okey z"
     using inv_own_logs[OF pk(1) assms(2,3)] unfolding inv_own_def by blast
@@ -1063,8 +1248,9 @@ proof -
     then obtain u z where "obj Sk u = Some z" "live z" "cont z = CUse r src" by blast
     with own[of u z r src] jj(3) show ?thesis by auto
   qed simp
-  with k pk jj show "k < t \<and> log s ! k = Connected p r n \<and>
-    (\<exists>Sk src v sp x y. (take k (log s), Sk) \<in> logs P \<and> inst Sk p = Some (src, v, sp) \<and>
+  with k pk jj w show "k < t \<and> log s ! k = Connected p r n \<and>
+    (\<exists>Sk src v sp x y. (take k (log s), Sk) \<in> logs P \<and>
+       (connect_wanted P \<longrightarrow> desired Sk n p) \<and> inst Sk p = Some (src, v, sp) \<and>
        obj Sk src = Some x \<and> obj Sk r = Some y \<and> live y \<and> is_res (cont y) \<and> r \<in> uses sp \<and>
        (okey x = okey y \<or>
         (\<exists>u z. obj Sk u = Some z \<and> live z \<and> cont z = CUse r src \<and> okey z = okey y)))"
@@ -1139,6 +1325,17 @@ lemma load_same: "placed S' = placed S \<Longrightarrow> retired S' = retired S 
     load S' n = load S n"
   by (simp add: load_def resq_def)
 
+lemma load_new:
+  assumes I: "inv_struct P S" and n: "inst S p = None"
+    and s: "inst S' = (inst S)(p \<mapsto> z)" "placed S' = placed S" "retired S' = retired S"
+  shows "load S' n = load S n"
+proof -
+  have "p \<notin> on_node S n" using I n unfolding inv_struct_def on_node_def by auto
+  then have rq: "\<And>q. q \<in> on_node S n \<Longrightarrow> resq S' q = resq S q" using s(1) by (auto simp: resq_def)
+  have on: "on_node S' n = on_node S n" using s by (simp add: on_node_def)
+  show ?thesis unfolding load_on_node on by (rule sum.cong[OF refl]) (rule rq)
+qed
+
 lemma inv_cap_step:
   assumes I: "inv_struct P S" and C: "inv_cap P S" and e: "accept_entry P S e = Some S'"
   shows "inv_cap P S'"
@@ -1156,11 +1353,18 @@ proof
     case (Instance p s)
     with instance_frame[OF e[unfolded Instance]] obtain z where
       f: "inst S p = None" "S' = S\<lparr>inst := (inst S)(p \<mapsto> z)\<rparr>" by blast
-    have "p \<notin> on_node S n" using I f(1) unfolding inv_struct_def on_node_def by auto
-    then have rq: "\<And>q. q \<in> on_node S n \<Longrightarrow> resq S' q = resq S q" using f(2) by (auto simp: resq_def)
-    have on: "on_node S' n = on_node S n" using f(2) by (simp add: on_node_def)
-    have "load S' n = load S n" unfolding load_on_node on
-      by (rule sum.cong[OF refl]) (rule rq)
+    have "load S' n = load S n" by (rule load_new[OF I f(1)]) (simp_all add: f(2))
+    with C' show ?thesis by simp
+  next
+    case (GroupInstance g s M)
+    with group_frame[OF e[unfolded GroupInstance]] obtain z M' where
+      f: "inst S g = None" "S' = S\<lparr>inst := (inst S)(g \<mapsto> z), membs := M'\<rparr>" by blast
+    have "load S' n = load S n" by (rule load_new[OF I f(1)]) (simp_all add: f(2))
+    with C' show ?thesis by simp
+  next
+    case (Member m g k)
+    with member_frame[OF e[unfolded Member]] have "load S' n = load S n"
+      by (intro load_same) auto
     with C' show ?thesis by simp
   next
     case (Place p m)
@@ -1197,7 +1401,9 @@ proof
     with C' show ?thesis by simp
   next
     case (Connected p r m)
-    with connected_frame[OF e[unfolded Connected]] show ?thesis using C' by simp
+    with connected_frame[OF e[unfolded Connected]] have "load S' n = load S n"
+      by (intro load_same) auto
+    with C' show ?thesis by simp
   next
     case (Admitted h)
     with admitted_frame[OF e[unfolded Admitted]] show ?thesis using C' by simp
@@ -1209,6 +1415,34 @@ lemma active_same: "inst S' = inst S \<Longrightarrow> retired S' = retired S \<
 
 lemma active_empty: "inv_struct P S \<Longrightarrow> obj S s = Some x \<Longrightarrow> ver x < v \<Longrightarrow> active S s v = {}"
   unfolding inv_struct_def active_def by fastforce
+
+lemma lim_new:
+  assumes I: "inv_struct P S" and Lm: "inv_lim S"
+    and f: "inst S p = None" "obj S s0 = Some y" "card (active S s0 (ver y)) < limit (cont y)"
+    and s: "inst S' = (inst S)(p \<mapsto> (s0, ver y, sp))" "retired S' = retired S" "obj S s = Some x"
+  shows "card (active S' s (ver x)) \<le> limit (cont x)"
+proof -
+  have np: "p \<notin> active S s (ver x)" using f(1) by (simp add: active_def)
+  have fin: "finite (active S s (ver x))" using finite_active[OF I] .
+  show ?thesis
+  proof (cases "s = s0 \<and> ver x = ver y")
+    case True
+    then have "active S' s (ver x) \<subseteq> insert p (active S s (ver x))"
+      using s by (auto simp: active_def split: if_splits)
+    then have "card (active S' s (ver x)) \<le> card (insert p (active S s (ver x)))"
+      using fin by (simp add: card_mono)
+    also have "\<dots> = Suc (card (active S s (ver x)))" using fin np by simp
+    also have "\<dots> \<le> limit (cont x)" using f(2,3) s(3) True by simp
+    finally show ?thesis .
+  next
+    case False
+    then have "active S' s (ver x) \<subseteq> active S s (ver x)"
+      using s by (auto simp: active_def split: if_splits)
+    then have "card (active S' s (ver x)) \<le> card (active S s (ver x))" using fin by (simp add: card_mono)
+    also have "\<dots> \<le> limit (cont x)" using Lm s(3) unfolding inv_lim_def by blast
+    finally show ?thesis .
+  qed
+qed
 
 lemma inv_lim_step:
   assumes I: "inv_struct P S" and Lm: "inv_lim S" and e: "accept_entry P S e = Some S'"
@@ -1255,28 +1489,21 @@ proof (intro allI impI)
   next
     case (Instance p s0)
     with instance_frame[OF e[unfolded Instance]] obtain y sp where
-      f: "inst S p = None" "obj S s0 = Some y" "spec_of (cont y) = Some sp"
+      f: "inst S p = None" "obj S s0 = Some y"
          "card (active S s0 (ver y)) < limit (cont y)"
          "S' = S\<lparr>inst := (inst S)(p \<mapsto> (s0, ver y, sp))\<rparr>" by blast
-    have xo: "obj S s = Some x" using x' f(5) by simp
-    have np: "p \<notin> active S s (ver x)" using f(1) by (simp add: active_def)
-    have fin: "finite (active S s (ver x))" using finite_active[OF I] .
-    show ?thesis
-    proof (cases "s = s0 \<and> ver x = ver y")
-      case True
-      then have "active S' s (ver x) \<subseteq> insert p (active S s (ver x))"
-        using f(5) by (auto simp: active_def)
-      then have "card (active S' s (ver x)) \<le> card (insert p (active S s (ver x)))"
-        using fin by (simp add: card_mono)
-      also have "\<dots> = Suc (card (active S s (ver x)))" using fin np by simp
-      also have "\<dots> \<le> limit (cont x)" using f(2,4) xo True by simp
-      finally show ?thesis .
-    next
-      case False
-      then have "active S' s (ver x) \<subseteq> active S s (ver x)" using f(5) by (auto simp: active_def)
-      then have "card (active S' s (ver x)) \<le> card (active S s (ver x))" using fin by (simp add: card_mono)
-      with Lm'[OF xo] show ?thesis by simp
-    qed
+    show ?thesis by (rule lim_new[OF I Lm f(1-3)]) (use f(4) x' in simp_all)
+  next
+    case (GroupInstance g s0 M)
+    with group_frame[OF e[unfolded GroupInstance]] obtain y sp M' where
+      f: "inst S g = None" "obj S s0 = Some y"
+         "card (active S s0 (ver y)) < limit (cont y)"
+         "S' = S\<lparr>inst := (inst S)(g \<mapsto> (s0, ver y, sp)), membs := M'\<rparr>" by blast
+    show ?thesis by (rule lim_new[OF I Lm f(1-3)]) (use f(4) x' in simp_all)
+  next
+    case (Member m g k)
+    with member_frame[OF e[unfolded Member]] obtain z where "S' = S\<lparr>membs := z\<rparr>" by blast
+    with x' Lm' show ?thesis by (simp add: active_def)
   next
     case (Place p m)
     with place_frame[OF e[unfolded Place]] have "S' = S\<lparr>placed := (placed S)(p \<mapsto> m)\<rparr>" by blast
@@ -1295,7 +1522,8 @@ proof (intro allI impI)
     with x' Lm' show ?thesis by (simp add: active_def)
   next
     case (Connected p r m)
-    with connected_frame[OF e[unfolded Connected]] show ?thesis using x' Lm' by simp
+    with connected_frame[OF e[unfolded Connected]] obtain z where "S' = S\<lparr>conn := z\<rparr>" by blast
+    with x' Lm' show ?thesis by (simp add: active_def)
   next
     case (Admitted h)
     with admitted_frame[OF e[unfolded Admitted]] show ?thesis using x' Lm' by simp
@@ -1303,7 +1531,7 @@ proof (intro allI impI)
 qed
 
 text \<open>O3 (safety) and O4, in every reachable state: the instances of each Pod or Deployment
-  at its current version never exceed the number it declares, and the pods placed on a node
+  at its current version never exceed the number it declares (one for a PodGroup), and the pods placed on a node
   never need more than its capacity.\<close>
 theorem O3_O4:
   assumes "(L, S) \<in> logs P" "keep_kind P"
