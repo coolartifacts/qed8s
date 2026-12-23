@@ -82,9 +82,11 @@ State  = { obj : ObjId ⇀ Object, usedActions : Set(ActionId), placements, exec
 
 Deleted objects stay in `obj` with `live = false`, so an object ID is never reused.
 
+**References (D15).** Signed content that names an object which may belong to someone else names its owner key as well: `Ref = { id, ownerKey }`. This holds for the target of a `UseApproval` and for the networks and volumes in a manifest. A reference counts only if the object with this ID has this owner key. Owners choose object IDs, so without the key anyone who learns an ID before the object exists could create an object under it and receive what was meant for the other one.
+
 Three kinds of approval are objects as well:
 
-- `UseApproval { resource, target }`, where the resource is a network or a volume and the target is a pod, a Deployment or a `PodGroup`. Its owner must be the resource's owner.
+- `UseApproval { resource, target : Ref }`, where the resource is a network or a volume and the target is a pod, a Deployment or a `PodGroup`. Its owner must be the resource's owner.
 - `NodeApproval { hardwareKey }`. Its owner must be the cluster owner.
 - `OwnerAdmission { admittedKey }`. Its owner must be the cluster owner, `admittedKey` must never have appeared in an earlier `OwnerAdmission`, live or deleted, and `admittedKey` is not the cluster owner's key (**D10**).
 
@@ -135,15 +137,17 @@ Helper definitions on a state `S`:
 
 ```
 desired(S, n, p, spec)  :=  p was created by an Instance entry with this spec, is not retired,
-                            is placed on n, and its source object is live and at the version used
-joined(S, p, r)         :=  network or volume r is live, p's spec declares r, and
+                            is placed on n, admitted(S, hw of n) holds (D16), and its
+                            source object is live and at the version used
+joined(S, p, r)         :=  network or volume r is live, p's spec declares r by ID and owner key, and
                             ( p and r have the same owner key, or
-                              a live UseApproval names r and p's source object )
+                              a live UseApproval names r and p's source object, by ID and owner key )
                             for a group instance g: the PodGroup declares r, and the same with
                             the PodGroup in place of p's source object; an approval naming one
                             member pod is not enough
 desiredGroup(S, n, g)   :=  g was created by a GroupInstance entry, is not retired, is placed
-                            on n, its PodGroup is live at the version used, and every member
+                            on n, admitted(S, hw of n) holds (D16), its PodGroup is live
+                            at the version used, and every member
                             (p, version) is live at that version
 admitted(S, hw)         :=  a live NodeApproval names the hardware key hw
 ```
@@ -385,6 +389,8 @@ Timing and other side channels are excluded. X10 allows only stopping failures b
 | D12 | **Pods per node and VM overhead.** One VM per pod costs memory and start-up time, and with SR-IOV every pod needs its own virtual functions, which limits pods per node (D11 d) | **Decided:** an owner may sign a `PodGroup`: its pods run in one VM, with one set of virtual functions. Pods of one group are separated only by their guest kernel, which the owner accepts by signing; between owners nothing changes. Rules (section 5, O13): a pod may name only a group of its own owner; a group instance starts only if the group and every member are desired; networks and volumes are joined by the group, and an approval must name the group; a pod may join a running group instance by a conditional entry `Member`, which checks the approval again; a pod is never removed from a running group instance, the VM is stopped instead; an exec reaches the group instance, not one pod. A model check in qedsweeper (`groups.rs`) proves O13 for these rules, and each rule left out gives an attack: another owner's pod in the group's VM; a deleted member started; a volume reaching a pod its owner did not approve (approval for one pod, or a pod joining after the approval was withdrawn); a removed pod left running by the guest, unknown to the log. Adding pods to a running VM is safe, so scaling up needs no restart |
 | D13 | **Connect after the pod's own deletion.** O9 said that a pod is not connected again after its own deletion, but the condition of `Connected` was only `joined`, which looks at the resource and the approval, not at the pod. A deleted or retired instance that was still running could be connected again. Isabelle confirmed a valid log that does this under the rules of D10. The joining model in qedsweeper had the check, so its search did not show the gap | **Decided:** `Connected(p, r, n)` also requires `desired(S, n, p, spec)`, the condition of `Started`, or `desiredGroup(S, n, g)` for a group instance (section 5.3, O9). So an instance of an outdated version cannot reconnect either while it waits to be replaced. Proven in Isabelle for any size (`proofs/`): `no_connect_after_change`, `nothing_after_retire` and O9 with the new condition; `connect_after_own_deletion` is the attack without it. Also proven for group instances (`proofs/PodGroups.thy`) |
 | D14 | **Rules found missing by the proof of pod groups.** (a) `maxMembers` was declared but no rule used it, so pods joining a running group instance could exceed the number its owner signed. (b) O3 limits active instances to "the declared limit", but a PodGroup declares none; with two instances of one group, its pods would run twice. (c) O5 asked only for some earlier `Started` entry, so it also held for a node agent that starts a killed instance again from its old entry, after the pod's deletion | **Decided:** (a) `GroupInstance` and `Member` keep the number of members within `maxMembers` (section 5.3); (b) at most one active instance per PodGroup at its current version (section 5.3, O3); (c) an instance has at most one `start` event (O5). Proven in Isabelle for any size (`proofs/`): `group_size`, `one_group_instance`, `start_once` |
+| D15 | **References by ID alone.** Owners choose object IDs. B approves A's pod 30 for its network before A has created it, or while the create is on its way; C sees the ID, creates object 30 first and gets the approval. In the same way, C can create the network that A's manifest names, approve A's pod for it, and receive A's traffic. All signatures are valid | **Decided:** every reference to an object that may have another owner contains the owner key (section 5.1). Not yet in the Isabelle model |
+| D16 | **Starts on a withdrawn machine.** Only `Place` and `Admitted` asked for the machine's approval. A pod placed before the withdrawal could still be started and connected on that machine after it | **Decided:** `desired` and `desiredGroup` require a live `NodeApproval` of the node. So pods on a withdrawn machine are also retired. Not yet in the Isabelle model |
 | D10 | **Rules found missing by the design proofs.** (a) The text did not say that an update keeps the kind of an object: an owner could turn its own pod into a `UseApproval` for another owner's network, or into an `OwnerAdmission` for a key of its choice. (b) Nothing stopped the cluster owner from admitting its own key, and then owning and entering pods. (c) Node admission (O10) was still a check followed by a later act, the race that D9 closed for starts and connects. Isabelle confirmed concrete attack logs for (a) and (b) (`proofs/Attacks.thy`) | **Decided:** an update keeps the kind of the object (section 5.2); an `OwnerAdmission` may not name the cluster owner's key (section 5.1); node admission is a conditional log entry `Admitted(hw, s)` (section 5.3, O10). With these rules the control-plane statements are proven (`DESIGN-PROOFS.md`) |
 
 ## 11. Next steps

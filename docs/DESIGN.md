@@ -334,7 +334,7 @@ It follows that:
 
 Platform networks and volumes are objects with an owner, created by a signed request like any other (O1). Both follow the same rule: declaring one in a pod's manifest is not enough to use it.
 
-1. **Approval.** If the pod and the network or volume have the same owner, the signed manifest is also the approval. Otherwise, the owner of the network or volume signs a separate approval naming it and the pod (or the Deployment that creates it).
+1. **Approval.** If the pod and the network or volume have the same owner, the signed manifest is also the approval. Otherwise, the owner of the network or volume signs a separate approval naming it and the pod (or the Deployment that creates it), together with the pod's owner key, so that nobody else can use the approval by taking the pod's ID first (`SPEC.md`, D15).
 2. **Two checks.** The API front end checks the approval before committing the manifest, and the node agent checks it again before connecting the pod.
 3. **Separate keys.** The crypto component holds separate keys for each network and each volume, and uses them only for approved pods.
 4. **Withdrawal.** The owner of the network or volume can withdraw an approval. The platform then disconnects the pod, and replaces the keys if it was a network, but how quickly this happens is not part of the proven claim: both owners had agreed to the connection.
@@ -350,7 +350,7 @@ A machine becomes a node only if both conditions hold:
 1. **Approval.** The cluster owner signs an approval naming the machine's hardware identity (its TPM key).
 2. **Attestation.** The machine proves through measured boot that it runs the expected seL4 configuration and proven components.
 
-Before that, it gets no pods, cluster keys or log data. Attestation is repeated after every reboot. When a node is removed, the cluster's keys and those of every network it served are replaced. The cluster owner's key alone cannot admit a machine running other software, because attestation is always required. Physical attacks on an approved machine or its TPM remain out of scope until confidential pods are available.
+Before that, it gets no pods, cluster keys or log data. Attestation is repeated after every reboot. After a removal is committed, no pod can be started or connected on it, not even one that was already placed there (`SPEC.md`, D16). When a node is removed, the cluster's keys and those of every network it served are replaced. The cluster owner's key alone cannot admit a machine running other software, because attestation is always required. Physical attacks on an approved machine or its TPM remain out of scope until confidential pods are available.
 
 ### 5.9 Owners and the cluster owner
 
