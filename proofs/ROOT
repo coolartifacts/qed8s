@@ -1,3 +1,3 @@
 session QED8S_Design = HOL +
   options [document = false]
-  theories Cluster Theorems PodGroups Attacks Node
+  theories Cluster Theorems PodGroups Sessions Attacks Node

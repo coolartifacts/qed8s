@@ -54,7 +54,7 @@ lemma membs_frame:
   assumes e: "accept_entry P S e = Some S'"
   shows "membs S' = membs S \<or>
     (\<exists>g s M. e = GroupInstance g s M \<and> membs S' = (membs S)(g := map_of M)) \<or>
-    (\<exists>m g n w. e = Member m g n \<and> membs S' = (membs S)(g := (membs S g)(m \<mapsto> w)))"
+    (\<exists>m g n bs w. e = Member m g n bs \<and> membs S' = (membs S)(g := (membs S g)(m \<mapsto> w)))"
 proof (cases e)
   case (Owner a k) with owner_frame[OF e[unfolded Owner]] show ?thesis by (simp add: same_rest_def)
 next
@@ -62,23 +62,27 @@ next
 next
   case (GroupInstance g s M) with group_frame[OF e[unfolded GroupInstance]] show ?thesis by auto
 next
-  case (Member m g n) with member_frame[OF e[unfolded Member]] show ?thesis by auto
+  case (Member m g n bs) with member_frame[OF e[unfolded Member]] show ?thesis by auto
 next
   case (Place q n) with place_frame[OF e[unfolded Place]] show ?thesis by auto
 next
   case (Retire q) with retire_frame[OF e[unfolded Retire]] show ?thesis by auto
 next
-  case (Started q n) with started_frame[OF e[unfolded Started]] show ?thesis by auto
+  case (Started q n bs) with started_frame[OF e[unfolded Started]] show ?thesis by auto
 next
-  case (Connected q r n) with connected_frame[OF e[unfolded Connected]] show ?thesis by auto
+  case (Connected q r n bs) with connected_frame[OF e[unfolded Connected]] show ?thesis by auto
 next
-  case (Admitted h) with admitted_frame[OF e[unfolded Admitted]] show ?thesis by auto
+  case (Admitted h bs) with admitted_frame[OF e[unfolded Admitted]] show ?thesis by auto
+next
+  case (Flushed v n bs f) with flushed_frame[OF e[unfolded Flushed]] show ?thesis by auto
+next
+  case (Detached v n bs f) with detached_frame[OF e[unfolded Detached]] show ?thesis by auto
 qed
 
 lemma conn_frame:
   assumes e: "accept_entry P S e = Some S'"
   shows "conn S' = conn S \<or>
-    (\<exists>g r n. e = Connected g r n \<and> conn S' = (conn S)(g := insert r (conn S g)))"
+    (\<exists>g r n bs. e = Connected g r n bs \<and> conn S' = (conn S)(g := insert r (conn S g)))"
 proof (cases e)
   case (Owner a k) with owner_frame[OF e[unfolded Owner]] show ?thesis by (simp add: same_rest_def)
 next
@@ -86,17 +90,21 @@ next
 next
   case (GroupInstance g s M) with group_frame[OF e[unfolded GroupInstance]] show ?thesis by auto
 next
-  case (Member m g n) with member_frame[OF e[unfolded Member]] show ?thesis by auto
+  case (Member m g n bs) with member_frame[OF e[unfolded Member]] show ?thesis by auto
 next
   case (Place q n) with place_frame[OF e[unfolded Place]] show ?thesis by auto
 next
   case (Retire q) with retire_frame[OF e[unfolded Retire]] show ?thesis by auto
 next
-  case (Started q n) with started_frame[OF e[unfolded Started]] show ?thesis by auto
+  case (Started q n bs) with started_frame[OF e[unfolded Started]] show ?thesis by auto
 next
-  case (Connected q r n) with connected_frame[OF e[unfolded Connected]] show ?thesis by auto
+  case (Connected q r n bs) with connected_frame[OF e[unfolded Connected]] show ?thesis by auto
 next
-  case (Admitted h) with admitted_frame[OF e[unfolded Admitted]] show ?thesis by auto
+  case (Admitted h bs) with admitted_frame[OF e[unfolded Admitted]] show ?thesis by auto
+next
+  case (Flushed v n bs f) with flushed_frame[OF e[unfolded Flushed]] show ?thesis by auto
+next
+  case (Detached v n bs f) with detached_frame[OF e[unfolded Detached]] show ?thesis by auto
 qed
 
 lemma names_stays: "accept_entry P S e = Some S' \<Longrightarrow> names S m s \<Longrightarrow> names S' m s"
@@ -148,7 +156,7 @@ proof -
       moreover have "inst S' g = Some (s, ver x, sp)" using f(3) g(1) by simp
       ultimately show ?thesis using names_stays[OF e] by blast
     next
-      fix m' g' n w' assume E: "e = Member m' g' n" "membs S' = (membs S)(g' := (membs S g')(m' \<mapsto> w'))"
+      fix m' g' n bs w' assume E: "e = Member m' g' n bs" "membs S' = (membs S)(g' := (membs S g')(m' \<mapsto> w'))"
       with a False have g: "g' = g" "m' = m" by (auto split: if_splits)
       from member_frame[OF e[unfolded E(1)]] g obtain s v sp where
         "inst S g = Some (s, v, sp)" "names S m s" by blast
@@ -162,8 +170,8 @@ proof -
     proof (elim disjE exE conjE)
       assume "conn S' = conn S" with I3[OF n] show ?thesis by simp
     next
-      fix g' r k assume E: "e = Connected g' r k" "conn S' = (conn S)(g' := insert r (conn S g'))"
-      from connected_frame[OF e[unfolded E(1)]] have "joined S g' r" by blast
+      fix g' r k bs assume E: "e = Connected g' r k bs" "conn S' = (conn S)(g' := insert r (conn S g'))"
+      from connected_frame[OF e[unfolded E(1)]] have "joined P S g' r" by blast
       then have "g' \<noteq> g" using n unfolding joined_def by auto
       with E(2) I3[OF n] show ?thesis by simp
     qed
@@ -189,7 +197,7 @@ proof -
     ultimately have "g' \<noteq> g" by auto
     with E(2) m show ?thesis by simp
   next
-    fix m' g' n w' assume E: "e = Member m' g' n" "membs S' = (membs S)(g' := (membs S g')(m' \<mapsto> w'))"
+    fix m' g' n bs w' assume E: "e = Member m' g' n bs" "membs S' = (membs S)(g' := (membs S g')(m' \<mapsto> w'))"
     from member_frame[OF e[unfolded E(1)]] have "membs S g' m' = None" by blast
     with m have "\<not> (g' = g \<and> m' = m)" by auto
     with E(2) m show ?thesis by auto
@@ -215,25 +223,25 @@ text \<open>The log part of O13a and O13c. For each member of a started group in
   was joined to it.\<close>
 definition seen :: "params \<Rightarrow> entry list \<Rightarrow> iid \<Rightarrow> oid \<Rightarrow> nat \<Rightarrow> state \<Rightarrow> node \<Rightarrow> bool" where
   "seen P L g m w Sk n \<longleftrightarrow>
-     (\<exists>k \<le> length L. (take k L, Sk) \<in> logs P) \<and> membs Sk g m = Some w \<and> desired Sk n g"
+     (\<exists>k \<le> length L. (take k L, Sk) \<in> logs P) \<and> membs Sk g m = Some w \<and> desired P Sk n g"
 
 lemma seen_more: assumes "seen P L g m w Sk n" shows "seen P (L @ [e]) g m w Sk n"
 proof -
   from assms obtain k where k: "k \<le> length L" "(take k L, Sk) \<in> logs P"
-    "membs Sk g m = Some w" "desired Sk n g" unfolding seen_def by blast
+    "membs Sk g m = Some w" "desired P Sk n g" unfolding seen_def by blast
   from k(1) have "take k (L @ [e]) = take k L" "k \<le> length (L @ [e])" by simp_all
   with k show ?thesis unfolding seen_def by metis
 qed
 
-lemma seen_now: "(L, S) \<in> logs P \<Longrightarrow> membs S g m = Some w \<Longrightarrow> desired S n g \<Longrightarrow> seen P L g m w S n"
+lemma seen_now: "(L, S) \<in> logs P \<Longrightarrow> membs S g m = Some w \<Longrightarrow> desired P S n g \<Longrightarrow> seen P L g m w S n"
   unfolding seen_def by (intro conjI exI[of _ "length L"]) auto
 
 lemma desired_member:
-  assumes e: "accept_entry P S (Member m g n) = Some S'" shows "desired S' n g"
+  assumes e: "accept_entry P S (Member m g n bs) = Some S'" shows "desired P S' n g"
 proof -
-  from member_frame[OF e] obtain y where f: "obj S m = Some y" "live y" "desired S n g"
+  from member_frame[OF e] obtain y where f: "obj S m = Some y" "live y" "desired P S n g"
     "S' = S\<lparr>membs := (membs S)(g := (membs S g)(m \<mapsto> ver y))\<rparr>" by blast
-  then show ?thesis unfolding desired_def current_def by auto
+  then show ?thesis unfolding desired_def current_def node_ok_def by auto
 qed
 
 lemma seen_started:
@@ -251,10 +259,10 @@ next
   show ?case
   proof (cases "started S g = Some n")
     case False
-    with entry_frame(2)[OF e] snoc.prems(2) have E: "e = Started g n" by (auto split: if_splits)
-    from started_frame[OF e[unfolded E]] have f: "desired S n g"
-      "S' = S\<lparr>started := (started S)(g \<mapsto> n)\<rparr>" by blast+
-    then have "desired S' n g" by (simp add: desired_def current_def)
+    with entry_frame(2)[OF e] snoc.prems(2) obtain bs where E: "e = Started g n bs" by (auto split: if_splits)
+    from started_frame[OF e[unfolded E]] have f: "desired P S n g"
+      "S' = S\<lparr>started := (started S)(g \<mapsto> n), began := (began S)(g \<mapsto> bs)\<rparr>" by blast+
+    then have "desired P S' n g" by (simp add: desired_def current_def node_ok_def)
     from seen_now[OF now snoc.prems(1) this] snoc.prems(2) show ?thesis by blast
   next
     case st: True
@@ -274,12 +282,12 @@ next
         from group_frame[OF e[unfolded E(1)]] ins have "g' \<noteq> g" by auto
         with E(2) False snoc.prems(1) show ?thesis by simp
       next
-        fix m' g' n' w' assume E: "e = Member m' g' n'"
+        fix m' g' n' bs w' assume E: "e = Member m' g' n' bs"
           "membs S' = (membs S)(g' := (membs S g')(m' \<mapsto> w'))"
         with False snoc.prems(1) have g: "g' = g" by (auto split: if_splits)
-        from member_frame[OF e[unfolded E(1)]] g have "desired S n' g" by blast
+        from member_frame[OF e[unfolded E(1)]] g have "desired P S n' g" by blast
         with pl have "n' = n" unfolding desired_def by auto
-        with desired_member[OF e[unfolded E(1)]] g have "desired S' n g" by simp
+        with desired_member[OF e[unfolded E(1)]] g have "desired P S' n g" by simp
         from seen_now[OF now snoc.prems(1) this] snoc.prems(2) show ?thesis by blast
       qed
     qed
@@ -289,7 +297,7 @@ qed
 lemma seen_joined:
   assumes "(L, S) \<in> logs P" "connect_wanted P"
   shows "membs S g m = Some w \<Longrightarrow> r \<in> conn S g \<Longrightarrow>
-    \<exists>Sk n. seen P L g m w Sk n \<and> joined Sk g r"
+    \<exists>Sk n. seen P L g m w Sk n \<and> joined P Sk g r"
   using assms
 proof (induction arbitrary: m w r rule: logs.induct)
   case nil then show ?case by (simp add: init_def)
@@ -301,11 +309,12 @@ next
   show ?case
   proof (cases "r \<in> conn S g")
     case False
-    with conn_frame[OF e] snoc.prems(2) obtain n where E: "e = Connected g r n"
+    with conn_frame[OF e] snoc.prems(2) obtain n bs where E: "e = Connected g r n bs"
       by (auto split: if_splits)
-    from connected_frame[OF e[unfolded E]] snoc.prems(3) have f: "joined S g r" "desired S n g"
-      "S' = S\<lparr>conn := (conn S)(g := insert r (conn S g))\<rparr>" by blast+
-    then have "joined S' g r" "desired S' n g" by (simp_all add: desired_def current_def joined_def)
+    from connected_frame[OF e[unfolded E]] snoc.prems(3) have f: "joined P S g r" "desired P S n g"
+      "S' = S\<lparr>conn := (conn S)(g := insert r (conn S g)),
+        holder := (if is_vol S r then (holder S)(r \<mapsto> (n, bs)) else holder S)\<rparr>" by blast+
+    then have "joined P S' g r" "desired P S' n g" by (simp_all add: desired_def current_def joined_def node_ok_def)
     with seen_now[OF now snoc.prems(1)] show ?thesis by blast
   next
     case cn: True
@@ -323,13 +332,13 @@ next
         from group_frame[OF e[unfolded E(1)]] I cn have "g' \<noteq> g" unfolding inv_grp_def by auto
         with E(2) False snoc.prems(1) show ?thesis by simp
       next
-        fix m' g' n' w' assume E: "e = Member m' g' n'"
+        fix m' g' n' bs w' assume E: "e = Member m' g' n' bs"
           "membs S' = (membs S)(g' := (membs S g')(m' \<mapsto> w'))"
         with False snoc.prems(1) have g: "g' = g" by (auto split: if_splits)
         from member_frame[OF e[unfolded E(1)]] g cn obtain z where
-          f: "joined S g r" "S' = S\<lparr>membs := z\<rparr>" by blast
-        then have "joined S' g r" by (simp add: joined_def)
-        moreover have "desired S' n' g" using desired_member[OF e[unfolded E(1)]] g by simp
+          f: "joined P S g r" "S' = S\<lparr>membs := z\<rparr>" by blast
+        then have "joined P S' g r" by (simp add: joined_def)
+        moreover have "desired P S' n' g" using desired_member[OF e[unfolded E(1)]] g by simp
         ultimately show ?thesis using seen_now[OF now snoc.prems(1)] by blast
       qed
     qed
@@ -339,28 +348,33 @@ qed
 text \<open>The approval behind joined was signed by the owner of the network or volume, and it names
   the group (the source of the instance), not one of its pods.\<close>
 lemma joined_signed:
-  assumes "inv_own P S" "joined S g r"
-  shows "\<exists>s v sp x y. inst S g = Some (s, v, sp) \<and> obj S s = Some x \<and> obj S r = Some y \<and>
-     live y \<and> is_res (cont y) \<and> r \<in> uses sp \<and>
+  assumes "inv_own P S" "joined P S g r"
+  shows "\<exists>s v sp x y k. inst S g = Some (s, v, sp) \<and> obj S s = Some x \<and> obj S r = Some y \<and>
+     live y \<and> is_res (cont y) \<and> (r, k) \<in> uses sp \<and> (named_owner P \<longrightarrow> k = okey y) \<and>
      (okey x = okey y \<or>
-      (\<exists>u z. obj S u = Some z \<and> live z \<and> cont z = CUse r s \<and> okey z = okey y))"
+      (\<exists>u z k'. obj S u = Some z \<and> live z \<and> cont z = CUse r s k' \<and> okey z = okey y \<and>
+         (named_owner P \<longrightarrow> k' = okey x)))"
 proof -
-  have own: "\<And>u z r' t'. obj S u = Some z \<Longrightarrow> cont z = CUse r' t' \<Longrightarrow>
+  have own: "\<And>u z r' t' q'. obj S u = Some z \<Longrightarrow> cont z = CUse r' t' q' \<Longrightarrow>
       \<exists>y. obj S r' = Some y \<and> is_res (cont y) \<and> okey y = okey z"
     using assms(1) unfolding inv_own_def by blast
-  from assms(2) obtain s v sp x y where
+  from assms(2) obtain s v sp x y k where
     j: "inst S g = Some (s, v, sp)" "obj S s = Some x" "obj S r = Some y" "live y"
-       "is_res (cont y)" "r \<in> uses sp"
-       "okey x = okey y \<or> (\<exists>u z. obj S u = Some z \<and> live z \<and> cont z = CUse r s)"
+       "is_res (cont y)" "(r, k) \<in> uses sp" "named_owner P \<longrightarrow> k = okey y"
+       "okey x = okey y \<or> (\<exists>u z k'. obj S u = Some z \<and> live z \<and> cont z = CUse r s k' \<and>
+          (named_owner P \<longrightarrow> k' = okey x))"
     unfolding joined_def by blast
-  from j(7) have "okey x = okey y \<or>
-      (\<exists>u z. obj S u = Some z \<and> live z \<and> cont z = CUse r s \<and> okey z = okey y)"
+  from j(8) have "okey x = okey y \<or>
+      (\<exists>u z k'. obj S u = Some z \<and> live z \<and> cont z = CUse r s k' \<and> okey z = okey y \<and>
+         (named_owner P \<longrightarrow> k' = okey x))"
   proof
-    assume "\<exists>u z. obj S u = Some z \<and> live z \<and> cont z = CUse r s"
-    then obtain u z where "obj S u = Some z" "live z" "cont z = CUse r s" by blast
-    with own[of u z r s] j(3) show ?thesis by auto
+    assume "\<exists>u z k'. obj S u = Some z \<and> live z \<and> cont z = CUse r s k' \<and> (named_owner P \<longrightarrow> k' = okey x)"
+    then obtain u z k' where u: "obj S u = Some z" "live z" "cont z = CUse r s k'"
+      "named_owner P \<longrightarrow> k' = okey x" by blast
+    from own[OF u(1,3)] j(3) have "okey z = okey y" by auto
+    with u show ?thesis by blast
   qed simp
-  with j show ?thesis by blast
+  with j(1-7) show ?thesis by blast
 qed
 
 section \<open>The pods in a running VM\<close>
@@ -382,19 +396,19 @@ proof -
   with p inv_grp_logs[OF p(2)] show ?thesis by blast
 qed
 
-lemma member_log: "(L, S) \<in> logs P \<Longrightarrow> k < length L \<Longrightarrow> L ! k = Member m g n \<Longrightarrow> membs S g m \<noteq> None"
+lemma member_log: "(L, S) \<in> logs P \<Longrightarrow> k < length L \<Longrightarrow> L ! k = Member m g n bs \<Longrightarrow> membs S g m \<noteq> None"
 proof -
-  assume L: "(L, S) \<in> logs P" and k: "k < length L" "L ! k = Member m g n"
-  from at_end[OF L k(1)] k(2) obtain Sk Sk' where p: "accept_entry P Sk (Member m g n) = Some Sk'"
+  assume L: "(L, S) \<in> logs P" and k: "k < length L" "L ! k = Member m g n bs"
+  from at_end[OF L k(1)] k(2) obtain Sk Sk' where p: "accept_entry P Sk (Member m g n bs) = Some Sk'"
     "inv_grp Sk'" "(step P)\<^sup>*\<^sup>* Sk' S" by auto
   from member_frame[OF p(1)] obtain w where "membs Sk' g m = Some w" by fastforce
   from later_membs[OF p(3,2) this] show ?thesis by simp
 qed
 
-lemma connected_log: "(L, S) \<in> logs P \<Longrightarrow> k < length L \<Longrightarrow> L ! k = Connected g r n \<Longrightarrow> r \<in> conn S g"
+lemma connected_log: "(L, S) \<in> logs P \<Longrightarrow> k < length L \<Longrightarrow> L ! k = Connected g r n bs \<Longrightarrow> r \<in> conn S g"
 proof -
-  assume L: "(L, S) \<in> logs P" and k: "k < length L" "L ! k = Connected g r n"
-  from at_end[OF L k(1)] k(2) obtain Sk Sk' where p: "accept_entry P Sk (Connected g r n) = Some Sk'"
+  assume L: "(L, S) \<in> logs P" and k: "k < length L" "L ! k = Connected g r n bs"
+  from at_end[OF L k(1)] k(2) obtain Sk Sk' where p: "accept_entry P Sk (Connected g r n bs) = Some Sk'"
     "(step P)\<^sup>*\<^sup>* Sk' S" by auto
   from connected_frame[OF p(1)] have "r \<in> conn Sk' g" by simp
   from later_conn[OF p(2) this] show ?thesis .
@@ -410,12 +424,14 @@ proof (induction arbitrary: n g m rule: runs.induct)
   case r0 then show ?case by (simp add: sys0_def)
 next
   case (append s e S')
-  have "(log s, st s) \<in> logs P" using inv_runsD(1)[OF inv_runs_step[OF append.hyps(1) append.prems(1)]] .
+  have "(log s, st s) \<in> logs P" using inv_runsD(1)[OF inv_runs_step[OF append.hyps(1)]] .
   note I = inv_grp_logs[OF this]
   from append.prems(2) have "(n, g, m) \<in> alive s" by simp
   from append.IH[OF append.prems(1) this] obtain w where "(n, g) \<in> running s" "membs (st s) g m = Some w"
     by auto
   with membs_stay[OF I append.hyps(2)] show ?case by simp
+next
+  case (reboot s b n') then show ?case by auto
 next
   case (start s p n') then show ?case by auto
 next
@@ -423,9 +439,9 @@ next
 next
   case (guest_end s n' g' m') then show ?case by auto
 next
-  case (add s k m' g' n')
-  have L: "(log s, st s) \<in> logs P" using inv_runsD(1)[OF inv_runs_step[OF add.hyps(1) add.prems(1)]] .
-  from member_log[OF L add.hyps(2,3)] add show ?case by auto
+  case (add s k m' g' n' b)
+  have L: "(log s, st s) \<in> logs P" using inv_runsD(1)[OF inv_runs_step[OF add.hyps(1)]] .
+  from member_log[OF L add.hyps(2,3)] add.IH[OF add.prems(1)] add.prems(2) add.hyps(6) show ?case by auto
 next
   case deliver then show ?case by auto
 next
@@ -440,7 +456,7 @@ theorem O13b:
   shows "\<exists>grp v sp x y. inst (st s) g = Some (grp, v, sp) \<and> obj (st s) grp = Some x \<and>
      obj (st s) m = Some y \<and> group_of (cont y) = Some grp \<and> okey y = okey x"
 proof -
-  have L: "(log s, st s) \<in> logs P" using inv_runsD(1)[OF inv_runs_step[OF assms(1,2)]] .
+  have L: "(log s, st s) \<in> logs P" using inv_runsD(1)[OF inv_runs_step[OF assms(1)]] .
   from O13d[OF assms] obtain w where w: "membs (st s) g m = Some w" by blast
   from inv_grp_logs[OF L] w obtain grp v sp where
     a: "inst (st s) g = Some (grp, v, sp)" "names (st s) m grp" unfolding inv_grp_def by blast
@@ -457,9 +473,9 @@ text \<open>O13a: for every pod alive in a group's VM there was a moment in the 
 theorem O13a:
   assumes "s \<in> runs P" "keep_kind P" "(n, g, m) \<in> alive s"
   shows "\<exists>k Sk w. k \<le> length (log s) \<and> (take k (log s), Sk) \<in> logs P \<and>
-     started Sk g = Some n \<and> membs Sk g m = Some w \<and> current Sk m w \<and> desired Sk n g"
+     started Sk g = Some n \<and> membs Sk g m = Some w \<and> current Sk m w \<and> desired P Sk n g"
 proof -
-  note D = inv_runsD[OF inv_runs_step[OF assms(1,2)]]
+  note D = inv_runsD[OF inv_runs_step[OF assms(1)]]
   from O13d[OF assms] obtain w where w: "(n, g) \<in> running s" "membs (st s) g m = Some w" by blast
   from seen_started[OF D(1) assms(2) w(2) D(2)[OF w(1)]] obtain Sk where
     "seen P (log s) g m w Sk n" "started Sk g = Some n" by blast
@@ -474,22 +490,23 @@ text \<open>O13c: if the VM of a group instance was connected to a network or vo
 theorem O13c:
   assumes "s \<in> runs P" "keep_kind P" "no_kc_admit P" "connect_wanted P"
     and "(n, g, m) \<in> alive s" "(Connect n' g r c, t) \<in> set (evs s)"
-  shows "\<exists>k Sk w nd grp v sp x y. k \<le> length (log s) \<and> (take k (log s), Sk) \<in> logs P \<and>
-     membs Sk g m = Some w \<and> current Sk m w \<and> desired Sk nd g \<and>
+  shows "\<exists>k Sk w nd grp v sp x y q. k \<le> length (log s) \<and> (take k (log s), Sk) \<in> logs P \<and>
+     membs Sk g m = Some w \<and> current Sk m w \<and> desired P Sk nd g \<and>
      inst Sk g = Some (grp, v, sp) \<and> obj Sk grp = Some x \<and> obj Sk r = Some y \<and>
-     live y \<and> is_res (cont y) \<and> r \<in> uses sp \<and>
+     live y \<and> is_res (cont y) \<and> (r, q) \<in> uses sp \<and> (named_owner P \<longrightarrow> q = okey y) \<and>
      (okey x = okey y \<or>
-      (\<exists>u z. obj Sk u = Some z \<and> live z \<and> cont z = CUse r grp \<and> okey z = okey y))"
+      (\<exists>u z q'. obj Sk u = Some z \<and> live z \<and> cont z = CUse r grp q' \<and> okey z = okey y \<and>
+         (named_owner P \<longrightarrow> q' = okey x)))"
 proof -
-  note D = inv_runsD[OF inv_runs_step[OF assms(1,2)]]
+  note D = inv_runsD[OF inv_runs_step[OF assms(1)]]
   from O13d[OF assms(1,2,5)] obtain w where w: "membs (st s) g m = Some w" by blast
-  from D(6)[OF assms(6)] D(3)[OF assms(6)] have "c < length (log s)" "log s ! c = Connected g r n'"
+  from D(6)[OF assms(6)] D(3)[OF assms(6)] obtain bs where "c < length (log s)" "log s ! c = Connected g r n' bs"
     by auto
   from connected_log[OF D(1) this] have "r \<in> conn (st s) g" .
   from seen_joined[OF D(1) assms(4) w this] obtain Sk nd where
-    a: "seen P (log s) g m w Sk nd" "joined Sk g r" by blast
+    a: "seen P (log s) g m w Sk nd" "joined P Sk g r" by blast
   from a(1) obtain k where k: "k \<le> length (log s)" "(take k (log s), Sk) \<in> logs P"
-    "membs Sk g m = Some w" "desired Sk nd g" unfolding seen_def by blast
+    "membs Sk g m = Some w" "desired P Sk nd g" unfolding seen_def by blast
   then have "current Sk m w" unfolding desired_def by blast
   with k joined_signed[OF inv_own_logs[OF k(2) assms(2,3)] a(2)] show ?thesis by blast
 qed
@@ -498,18 +515,18 @@ section \<open>Rule 8 for groups\<close>
 
 text \<open>The three entries by which something new happens in a group's VM.\<close>
 definition acts_on :: "params \<Rightarrow> entry \<Rightarrow> iid \<Rightarrow> bool" where
-  "acts_on P e g \<longleftrightarrow> (\<exists>n. e = Started g n) \<or> (\<exists>m n. e = Member m g n) \<or>
-     (connect_wanted P \<and> (\<exists>r n. e = Connected g r n))"
+  "acts_on P e g \<longleftrightarrow> (\<exists>n bs. e = Started g n bs) \<or> (\<exists>m n bs. e = Member m g n bs) \<or>
+     (connect_wanted P \<and> (\<exists>r n bs. e = Connected g r n bs))"
 
 lemma acts_on_desired:
-  assumes "accept_entry P S e = Some S'" "acts_on P e g" shows "\<exists>n. desired S n g"
+  assumes "accept_entry P S e = Some S'" "acts_on P e g" shows "\<exists>n. desired P S n g"
   using assms(2) unfolding acts_on_def
 proof (elim disjE exE conjE)
-  fix n assume "e = Started g n" with assms(1) started_frame show ?thesis by blast
+  fix n bs assume "e = Started g n bs" with assms(1) started_frame show ?thesis by blast
 next
-  fix m n assume "e = Member m g n" with assms(1) member_frame show ?thesis by blast
+  fix m n bs assume "e = Member m g n bs" with assms(1) member_frame show ?thesis by blast
 next
-  fix r n assume "connect_wanted P" "e = Connected g r n"
+  fix r n bs assume "connect_wanted P" "e = Connected g r n bs"
   with assms(1) connected_frame show ?thesis by blast
 qed
 
@@ -528,7 +545,7 @@ proof (rule ccontr)
   ultimately have kj: "j < k" by simp
   from position[OF L k(1)] obtain Sk Sk' where
     pk: "(take k L, Sk) \<in> logs P" "accept_entry P Sk (L ! k) = Some Sk'" by blast
-  from acts_on_desired[OF pk(2) k(2)] obtain n where "desired Sk n g" by blast
+  from acts_on_desired[OF pk(2) k(2)] obtain n where "desired P Sk n g" by blast
   with not_desired_after_change[OF L i(1) disjI2[OF i(2)] j kj pk(1)] show False by blast
 qed
 
@@ -537,7 +554,7 @@ text \<open>The same once an update or delete of any member is committed. So a r
 theorem no_action_after_member_change:
   assumes L: "(L, S) \<in> logs P"
     and i: "i < length L" "(\<exists>s M w. L ! i = GroupInstance g s M \<and> (m, w) \<in> set M) \<or>
-                            (\<exists>n. L ! i = Member m g n)"
+                            (\<exists>n bs. L ! i = Member m g n bs)"
     and j: "i < j" "j < length L" "L ! j = Owner a key" "aobj a = m"
            "aop a = Update c \<or> aop a = Delete"
     and k: "k < length L" "acts_on P (L ! k) g"
@@ -556,7 +573,7 @@ proof (rule ccontr)
     from f(1) E(2) have "map_of M m = Some w" by simp
     with f show ?thesis unfolding current_def by auto
   next
-    fix n assume E: "L ! i = Member m g n"
+    fix n bs assume E: "L ! i = Member m g n bs"
     from member_frame[OF pi(1)[unfolded E]] show ?thesis by auto
   qed
   then obtain x where x: "membs Si' g m = Some (ver x)" "obj Si' m = Some x" by blast
@@ -569,7 +586,7 @@ proof (rule ccontr)
   have o2: "(step P)\<^sup>*\<^sup>* Sj' Sk" using ordered[OF pj(3) pk(1)] kj by simp
   have o3: "(step P)\<^sup>*\<^sup>* Si' Sk" using ordered[OF pi(2) pk(1)] j(1) kj by simp
   have "membs Sk g m = Some (ver x)" using later_membs[OF o3 inv_grp_logs[OF pi(2)] x(1)] by blast
-  moreover from acts_on_desired[OF pk(2) k(2)] obtain n where "desired Sk n g" by blast
+  moreover from acts_on_desired[OF pk(2) k(2)] obtain n where "desired P Sk n g" by blast
   ultimately have "current Sk m (ver x)" unfolding desired_def by blast
   then obtain z where z: "obj Sk m = Some z" "live z" "ver z = ver x" unfolding current_def by blast
   from later_obj[OF o1 x(2)] obtain y where y: "obj Sj m = Some y" "ver x \<le> ver y" by blast
@@ -642,7 +659,7 @@ proof (intro allI impI)
       from group_frame[OF e[unfolded E(1)]] Some have "g' \<noteq> g" by auto
       with E(2) before[OF i] show ?thesis by simp
     next
-      fix m g' n w assume E: "e = Member m g' n" "membs S' = (membs S)(g' := (membs S g')(m \<mapsto> w))"
+      fix m g' n bs w assume E: "e = Member m g' n bs" "membs S' = (membs S)(g' := (membs S g')(m \<mapsto> w))"
       show ?thesis
       proof (cases "g' = g")
         case False with E(2) before[OF i] show ?thesis by simp
@@ -683,7 +700,7 @@ proof (intro allI impI)
         ultimately show ?thesis using f E(2) True by (simp add: finite_dom_map_of)
       qed
     next
-      fix m g' n w assume E: "e = Member m g' n" "membs S' = (membs S)(g' := (membs S g')(m \<mapsto> w))"
+      fix m g' n bs w assume E: "e = Member m g' n bs" "membs S' = (membs S)(g' := (membs S g')(m \<mapsto> w))"
       from member_frame[OF e[unfolded E(1)]] None have "g' \<noteq> g" by auto
       with E(2) none show ?thesis by simp
     qed

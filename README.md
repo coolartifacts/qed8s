@@ -3,7 +3,7 @@
 **A container platform whose security is meant to be proven end to end.**
 *Kubernetes, quod erat demonstrandum.*
 
-> **Status: design draft.** There is no platform code yet, and nothing is proven about code. What exists is the design, its specification, and [proofs in Isabelle](docs/DESIGN-PROOFS.md) about the design: the rules of the control plane, and the separation of pods on an abstract model of one node. We publish this early because we want them to be challenged.
+> **Status: design draft.** No platform code is published yet, so nothing here is proven about code. What we publish is the design, its specification, and [proofs in Isabelle](docs/DESIGN-PROOFS.md) about the design: the rules of the control plane, and the separation of pods on an abstract model of one node. We publish this early because we want them to be challenged.
 >
 > **We are looking for contributors.** Introduce yourself or ask anything in the [forum](https://github.com/coolartifacts/qed8s/discussions).
 

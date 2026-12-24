@@ -1,8 +1,8 @@
 # qed8s initial specification
 
-*Draft 0.1, 16 December 2026. Not yet reviewed. Phase 0 deliverable, see `DESIGN.md` section 6.3.*
+*Draft 0.2, 24 December 2026. Not yet reviewed. Phase 0 deliverable, see `DESIGN.md` section 6.3.*
 
-This document gives first precise versions of P1–P8 and O1–O11, O13. It is written in plain mathematics, so that it can be reviewed before a prover is chosen. The control-plane part (sections 5 and 7: O1, O3 safety, O4, O5, O6, O9, O10, O11, O13 and P6) has since been proven in Isabelle on a model of these rules, for any number of owners, objects and nodes; see `DESIGN-PROOFS.md`. The node statements P1 (integrity and confidentiality), P2, P3 and P4 are proven in Isabelle on an abstract model of one node, with pods, channels and devices that change at runtime, for any number of them (`proofs/Node.thy`, `DESIGN-PROOFS-FORMAL.md` section 8); that seL4 and the VM manager implement that model is not yet proven. The rest is not yet machine-checked.
+This document gives first precise versions of P1–P8 and O1–O11, O13. It is written in plain mathematics, so that it can be reviewed before a prover is chosen. The control-plane part (sections 5 and 7: O1, O3 safety, O4, O5, O6, O9, O10, O11, O13, P5f and P6) has since been proven in Isabelle on a model of these rules, for any number of owners, objects and nodes; see `DESIGN-PROOFS.md`. The node statements P1 (integrity and confidentiality), P2, P3 and P4 are proven in Isabelle on an abstract model of one node, with pods, channels and devices that change at runtime, for any number of them (`proofs/Node.thy`, `DESIGN-PROOFS-FORMAL.md` section 8); that seL4 and the VM manager implement that model is not yet proven. The rest is not yet machine-checked.
 
 It covers plain-VM pods on AArch64 with one core per node. Confidential pods (T1–T7, A1–A3) are not included.
 
@@ -77,7 +77,9 @@ Pods, Deployments, networks, volumes, approvals and other API resources are all 
 
 ```
 Object = { kind, ownerKey, version, live, content }
-State  = { obj : ObjId ⇀ Object, usedActions : Set(ActionId), placements, execs }
+State  = { obj : ObjId ⇀ Object, usedActions : Set(ActionId), placements, execs,
+           sessions : NodeId → Seq(Session),            the last one is current (D17)
+           holder   : VolumeId ⇀ (NodeId, Session) }    who may use a volume (D19)
 ```
 
 Deleted objects stay in `obj` with `live = false`, so an object ID is never reused.
@@ -92,7 +94,7 @@ Three kinds of approval are objects as well:
 
 A **pod group** (**D12**) lets one owner run several pods in one VM:
 
-- `PodGroup { resources, networks, volumes, maxMembers }`. A Pod or Deployment may name one PodGroup in its content; its pods then run in the group's VM and declare no networks or volumes of their own: they use the group's.
+- `PodGroup { resources, networks, volumes, maxMembers }`. A Pod or Deployment may name one PodGroup in its content; its pods then run in the group's VM and declare no networks or volumes of their own: they use the group's. Such a pod never gets a VM of its own (**D18**).
 
 Withdrawing an approval means deleting that object. Approvals cannot be updated, only deleted and replaced.
 
@@ -121,15 +123,20 @@ Action = { cluster, op, objId, version, actionId, content }     op ∈ {create, 
 The log `L` is a sequence of entries. `state(L)` is the result of applying its entries in order to the empty state. Entries are:
 
 - `Owner(a, sig)`: an accepted owner action;
-- `Instance(p, source, spec)`: pod instance `p` is created from a live Pod or Deployment;
+- `Instance(p, source, spec)`: pod instance `p` is created from a live Pod or Deployment that names no PodGroup (**D18**);
 - `GroupInstance(g, group, spec, members)`: group instance `g` (one VM) is created from a live PodGroup; `members` lists pods `(p, version)`, each live, naming the group, at its current version (**D12**). There are at most `maxMembers` members, and at most one active instance of the PodGroup at its current version (**D14**);
 - `Place(p, n)`: instance `p` is assigned to node `n`;
 - `Retire(p)`: a controller ends an instance;
-- `Started(p, n)`: the node agent of node `n` starts instance `p`. The log accepts this entry only if `desired(S, n, p, spec)` holds in the state at its position and no earlier `Started` entry names `p`; otherwise it refuses it. For a group instance `g`, the condition is `desiredGroup(S, n, g)`;
-- `Member(p, g, n)`: the node agent of node `n` adds pod `p` to the running group instance `g`. The log accepts this entry only if `desiredGroup(S, n, g)` holds, `p` is live, names the group and is not yet a member, `g` has fewer than `maxMembers` members (**D14**), and, if `g` is connected to a network or volume `r`, `joined(S, g, r)` still holds; otherwise it refuses it (**D12**);
-- `Connected(p, r, n)`: the node agent of node `n` connects instance `p` to network or volume `r`. The log accepts this entry only if `desired(S, n, p, spec)` and `joined(S, p, r)` both hold in the state at its position, where `spec` is the spec `p` was created with; otherwise it refuses it. For a group instance `g`, the first condition is `desiredGroup(S, n, g)` (**D13**);
+- `Started(p, n, s)`: the node agent of node `n` starts instance `p` in its boot session `s`. The log accepts this entry only if `s` is the current session of `n` (**D17**), `desired(S, n, p, spec)` holds in the state at its position and no earlier `Started` entry names `p`; otherwise it refuses it. For a group instance `g`, the condition is `desiredGroup(S, n, g)`;
+- `Member(p, g, n)`: the node agent of node `n` adds pod `p` to the running group instance `g`. The log accepts this entry only if `g` was started in the current session of `n` (**D17**), `desiredGroup(S, n, g)` holds, `p` is live, names the group and is not yet a member, `g` has fewer than `maxMembers` members (**D14**), and, if `g` is connected to a network or volume `r`, `joined(S, g, r)` still holds; otherwise it refuses it (**D12**);
+- `Connected(p, r, n)`: the node agent of node `n` connects instance `p` to network or volume `r`. The log accepts this entry only if `desired(S, n, p, spec)` and `joined(S, p, r)` both hold in the state at its position, where `spec` is the spec `p` was created with; otherwise it refuses it. For a group instance `g`, the first condition is `desiredGroup(S, n, g)` (**D13**). `p` must have been started in the current session of `n` (**D17**), and a volume must not be held by another node or session; the entry makes `(n, s)` its holder (**D19**);
 - `Admitted(hw, s)`: machine `hw` is admitted for boot session `s`. The log accepts this entry only if `admitted(S, hw)` holds in the state at its position and no earlier `Admitted` entry names session `s`; otherwise it refuses it (**D10**);
-- `Volume(v, n, fingerprint)`: the crypto component of node `n` records the state of volume `v`, or attaches or detaches it.
+- `Flushed(v, n, s, fingerprint)`: the crypto component of node `n` records the state of volume `v`. Accepted only from the holder, in its current session, on an approved node (**D19**);
+- `Detached(v, n, s, stale)`: `(n, s)` stops holding `v`. Accepted only if no active instance is connected to `v`. The holder itself writes it, or, with `stale`, the orchestrator core once that session is over or the node's approval was withdrawn (**D19**).
+
+An entry whose condition does not hold at its position has no effect.
+
+**Who may write which entry.** The crypto component tells the core which node and session a proposal comes from (O7a). `Started`, `Member`, `Connected`, `Flushed` and `Detached` without `stale` are taken only from the node and session they name.
 
 Each start of a pod uses a new instance ID. A restarted pod is therefore a new instance, and an exec request for the old one does not apply to it. An instance ID is started at most once, so a second `Started` entry for it is refused.
 
@@ -196,7 +203,7 @@ P4 is what allows P1 to be used although DMA devices are present.
 - *P5c:* data passed to a pod was sent by an approved member of the same network, or written earlier to the same volume and block address by a pod connected to that volume. Anything else is dropped.
 - *P5d:* a network packet is delivered at most once.
 - *P5e:* while a volume is attached, a read of a block returns the data last written to it, or fails. After a restart or a move to another node, the volume's state is no older than the last flush that was confirmed to the pod; otherwise the volume is refused.
-- *P5f:* a volume is attached on at most one node at a time.
+- *P5f:* at every position of the log, a volume has at most one holder, and all active instances connected to it run on that node in that session. A former holder can confirm no more flushes. If it was cut off while still running, its pods may read their old data for a while, but nothing they write counts (**D19**).
 
 For P5e, the crypto component keeps a fingerprint of each volume (the root of a hash tree). It confirms a flush to the pod only after the new fingerprint is recorded in the replicated log.
 
@@ -250,7 +257,7 @@ Consequences, to be proven from O1:
 
 **O5. Only committed pods (node agent).** For every event `start(n, p, spec)` there is a position `k` such that:
 
-- `L[k] = Started(p, n)` was accepted, so `desired(state(L[0..k)), n, p, spec)` holds;
+- `L[k] = Started(p, n, s)` was accepted and the event happens in boot session `s` (**D17**), so `desired(state(L[0..k)), n, p, spec)` holds;
 - the event happens after `L[k]` is committed, and no other `start` event for `p` exists in the trace, on any node (**D14**);
 - the pod receives exactly the resources, volumes, devices and secret references in `spec`, and no undeclared network or channel.
 
@@ -389,8 +396,11 @@ Timing and other side channels are excluded. X10 allows only stopping failures b
 | D12 | **Pods per node and VM overhead.** One VM per pod costs memory and start-up time, and with SR-IOV every pod needs its own virtual functions, which limits pods per node (D11 d) | **Decided:** an owner may sign a `PodGroup`: its pods run in one VM, with one set of virtual functions. Pods of one group are separated only by their guest kernel, which the owner accepts by signing; between owners nothing changes. Rules (section 5, O13): a pod may name only a group of its own owner; a group instance starts only if the group and every member are desired; networks and volumes are joined by the group, and an approval must name the group; a pod may join a running group instance by a conditional entry `Member`, which checks the approval again; a pod is never removed from a running group instance, the VM is stopped instead; an exec reaches the group instance, not one pod. A model check in qedsweeper (`groups.rs`) proves O13 for these rules, and each rule left out gives an attack: another owner's pod in the group's VM; a deleted member started; a volume reaching a pod its owner did not approve (approval for one pod, or a pod joining after the approval was withdrawn); a removed pod left running by the guest, unknown to the log. Adding pods to a running VM is safe, so scaling up needs no restart |
 | D13 | **Connect after the pod's own deletion.** O9 said that a pod is not connected again after its own deletion, but the condition of `Connected` was only `joined`, which looks at the resource and the approval, not at the pod. A deleted or retired instance that was still running could be connected again. Isabelle confirmed a valid log that does this under the rules of D10. The joining model in qedsweeper had the check, so its search did not show the gap | **Decided:** `Connected(p, r, n)` also requires `desired(S, n, p, spec)`, the condition of `Started`, or `desiredGroup(S, n, g)` for a group instance (section 5.3, O9). So an instance of an outdated version cannot reconnect either while it waits to be replaced. Proven in Isabelle for any size (`proofs/`): `no_connect_after_change`, `nothing_after_retire` and O9 with the new condition; `connect_after_own_deletion` is the attack without it. Also proven for group instances (`proofs/PodGroups.thy`) |
 | D14 | **Rules found missing by the proof of pod groups.** (a) `maxMembers` was declared but no rule used it, so pods joining a running group instance could exceed the number its owner signed. (b) O3 limits active instances to "the declared limit", but a PodGroup declares none; with two instances of one group, its pods would run twice. (c) O5 asked only for some earlier `Started` entry, so it also held for a node agent that starts a killed instance again from its old entry, after the pod's deletion | **Decided:** (a) `GroupInstance` and `Member` keep the number of members within `maxMembers` (section 5.3); (b) at most one active instance per PodGroup at its current version (section 5.3, O3); (c) an instance has at most one `start` event (O5). Proven in Isabelle for any size (`proofs/`): `group_size`, `one_group_instance`, `start_once` |
-| D15 | **References by ID alone.** Owners choose object IDs. B approves A's pod 30 for its network before A has created it, or while the create is on its way; C sees the ID, creates object 30 first and gets the approval. In the same way, C can create the network that A's manifest names, approve A's pod for it, and receive A's traffic. All signatures are valid | **Decided:** every reference to an object that may have another owner contains the owner key (section 5.1). Not yet in the Isabelle model |
-| D16 | **Starts on a withdrawn machine.** Only `Place` and `Admitted` asked for the machine's approval. A pod placed before the withdrawal could still be started and connected on that machine after it | **Decided:** `desired` and `desiredGroup` require a live `NodeApproval` of the node. So pods on a withdrawn machine are also retired. Not yet in the Isabelle model |
+| D15 | **References by ID alone.** Owners choose object IDs. B approves A's pod 30 for its network before A has created it, or while the create is on its way; C sees the ID, creates object 30 first and gets the approval. In the same way, C can create the network that A's manifest names, approve A's pod for it, and receive A's traffic. All signatures are valid | **Decided:** every reference to an object that may have another owner contains the owner key (section 5.1). Isabelle: part of `O9` and `O13c`; attacks `approval_taken_by_another`, `network_offered_by_another` |
+| D16 | **Starts on a withdrawn machine.** Only `Place` and `Admitted` asked for the machine's approval. A pod placed before the withdrawal could still be started and connected on that machine after it | **Decided:** `desired` requires a live `NodeApproval` of the node. So pods on a withdrawn machine are also retired. Isabelle: `nothing_on_withdrawn_node`; attack `start_on_withdrawn_machine` |
+| D17 | **Entries from before a reboot.** After a reboot, a node agent finds a `Started` entry for its node and cannot know whether it already started this pod; starting it breaks "at most one `start` event" (O5, D14). A pod that died in the reboot could also still be connected and hold a volume | **Decided:** `Started`, `Member` and `Connected` name the boot session; the log accepts them only for the current one, and the agent acts only on its own. Pods of an earlier session are retired. Isabelle, with nodes that reboot: `start_once`, `nothing_from_old_session`; attack `second_start_after_reboot` |
+| D18 | **A pod of a group in a VM of its own.** The conditions of `Instance` did not exclude a Pod or Deployment that names a PodGroup, so it could run twice: alone and in the group's VM (the Isabelle model allowed this too) | **Decided:** `Instance` requires a source without a PodGroup. Isabelle: `group_pod_never_alone`; attack `group_pod_twice` |
+| D19 | **`Volume` entries had no conditions,** so P5e and P5f could not be derived from the log | **Decided:** each volume has at most one holder, a node in a session. `Connected` makes the node the holder, `Flushed` is accepted only from the holder, and `Detached` only when no active instance uses the volume (section 5.3). Isabelle: `P5f`, `flush_by_holder`; attack `volume_on_two_machines` |
 | D10 | **Rules found missing by the design proofs.** (a) The text did not say that an update keeps the kind of an object: an owner could turn its own pod into a `UseApproval` for another owner's network, or into an `OwnerAdmission` for a key of its choice. (b) Nothing stopped the cluster owner from admitting its own key, and then owning and entering pods. (c) Node admission (O10) was still a check followed by a later act, the race that D9 closed for starts and connects. Isabelle confirmed concrete attack logs for (a) and (b) (`proofs/Attacks.thy`) | **Decided:** an update keeps the kind of the object (section 5.2); an `OwnerAdmission` may not name the cluster owner's key (section 5.1); node admission is a conditional log entry `Admitted(hw, s)` (section 5.3, O10). With these rules the control-plane statements are proven (`DESIGN-PROOFS.md`) |
 
 ## 11. Next steps

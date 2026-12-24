@@ -1,6 +1,6 @@
 # The qed8s control plane is proven: what that means, in plain words
 
-Status: 18 December 2026. This document explains, without formulas, what has been proven about the design of the qed8s control plane, how it was proven, and what the proofs found. The exact statements and theorem names are in [DESIGN-PROOFS-FORMAL.md](DESIGN-PROOFS-FORMAL.md). The proofs themselves are in [`proofs/`](../proofs) and are checked by the Isabelle proof assistant.
+Status: 23 December 2026. This document explains, without formulas, what has been proven about the design of the qed8s control plane, how it was proven, and what the proofs found. The exact statements and theorem names are in [DESIGN-PROOFS-FORMAL.md](DESIGN-PROOFS-FORMAL.md). The proofs themselves are in [`proofs/`](../proofs) and are checked by the Isabelle proof assistant.
 
 ## 1. What was proven
 
@@ -21,6 +21,11 @@ The control plane decides what runs on the cluster. It is made of the API front 
 | A group's VM gets a network or volume only with an approval for the whole group; this also holds for pods that join later | O13, O9 |
 | Once a change or delete of the group, or of any member, is committed, nothing new happens in the old VM: no start, no new pod, no new connection | O13, rule 8 |
 | A group never has more members than its owner signed, and at most one active VM per version | O13, O3 |
+| An approval counts only for the owner it names, and a pod gets only the network of the owner it names | O9 |
+| A pod starts at most once, on any machine, however often machines reboot and forget | O5 |
+| Once a machine's approval is withdrawn, it gets nothing new: no pod, no start, no connection, no keys | O10, rule 8 |
+| A volume is used on one machine at a time, and only that machine can record a new state of it | P5f |
+| A pod of a group runs only in the group's VM | O13 |
 | A machine gets cluster keys only while the cluster owner approves it | O10 |
 | Only the cluster owner admits owner keys, each key once; the cluster owner's own key owns nothing but these admissions and machine approvals | O11 |
 
@@ -31,11 +36,11 @@ These promises hold for **any number** of owners, pods, Deployments, networks, n
 ![How the design proof is built](images/proof-map.svg)
 
 **One model of the whole cluster.** The proof starts from an exact description of the cluster's rules, taken from the specification (`SPEC.md` sections 5 and 7). In this model:
-- **The log** is a list of entries. An entry is added only if the proven components accept it in the state at that point of the log. The entries are: a signed owner action, a new pod instance, a placement, the end of an instance, a start, a connection and a machine admission.
-- **Everything untrusted may do anything:** the network may resend any signed action at any time; the scheduler may place pods anywhere; node VMs may kill pods; other owners may act as they like. The proofs cover every order of these events.
+- **The log** is a list of entries. An entry is added only if the proven components accept it in the state at that point of the log. The entries are: a signed owner action, a new pod instance, a placement, the end of an instance, a start, a connection, a machine admission, and the state and release of a volume.
+- **Everything untrusted may do anything:** the network may resend any signed action at any time; the scheduler may place pods anywhere; node VMs may kill pods; machines may reboot and lose their memory; other owners may act as they like. The proofs cover every order of these events.
 - **The node agents** act only on entries already in the log: they start pods, deliver requests, connect pods to networks, and give keys to machines.
 
-**Seven facts that always hold.** The heart of the proof is seven *invariants*: facts that hold at the start and that no single step can break. Therefore they hold forever. For example: "every approval to use a network is owned by the owner of that network". Each promise above follows from one or more of these facts.
+**Nine facts that always hold.** The heart of the proof is nine *invariants*: facts that hold at the start and that no single step can break. Therefore they hold forever. For example: "every approval to use a network is owned by the owner of that network". Each promise above follows from one or more of these facts.
 
 **What the proof relies on.** Signatures cannot be forged, and the log is one single sequence that every replica agrees on. These are proven, or still to be proven, by the layers below (the crypto component and the replicated log).
 
@@ -51,7 +56,7 @@ A delete committed at a later position j comes after the start in the log's orde
 
 ## 4. What the proof found
 
-Writing the proof required two rules that the specification did not state. Without them, the proof fails, and Isabelle confirmed three concrete attacks on the text as it stood. The first three findings are fixed in the specification by decision D10, the later ones by decisions D13 and D14. Each attack is a short valid log, checked line by line.
+Writing the proof required two rules that the specification did not state. Without them, the proof fails, and Isabelle confirmed three concrete attacks on the text as it stood. The first three findings are fixed in the specification by decision D10, the later ones by decisions D13 to D19. Each attack is a short valid log, checked line by line.
 
 ### Finding 1: an update could change what an object is
 
@@ -91,6 +96,18 @@ The specification said that a pod is not connected again after its own deletion.
 
 **Fixed (decision D14):** the log checks the number of members, allows one active VM per version of a group, and an instance is started at most once. All three are proven for any size.
 
+### Finding 6 (23 December 2026): five gaps found by writing the code
+
+A first implementation, which is not published yet, showed five gaps that the proofs had not. Isabelle confirms an attack for each:
+
+- **An approval for a pod that does not exist yet.** Approvals named only an object ID, and owners choose IDs. B approves A's pod 30; before A creates it, C creates an object with ID 30 and gets B's network. In the same way C could offer A a network under the ID that A's pod asks for.
+- **A withdrawn machine.** A pod placed on a machine before its approval was withdrawn could still be started there afterwards.
+- **A second start after a reboot.** A machine that reboots forgets which pods it had started, and could start one again from its old entry in the log. The earlier proof of "starts at most once" did not show this, because in its model machines never rebooted.
+- **A pod of a group in a VM of its own,** next to the group's VM.
+- **A volume on two machines at once.**
+
+**Fixed (decisions D15 to D19):** references name the owner's key; a start needs the machine's live approval; entries count only for the boot they name; a pod of a group gets no VM of its own; a volume has one holder. All five are proven for any size, and one more log shows that a volume can still move to another machine when its holder reboots.
+
 ## 5. One node: pods kept apart, also when they come and go
 
 Status: 19 December 2026. A second proof covers one node (layer L2 in `SPEC.md` section 8.3): the promises P1 to P4, that pods on one machine are kept apart.
@@ -111,7 +128,7 @@ The proof shows why the wiping and the SMMU rules are needed: without them, a fr
 - **The parts below:** the crypto component and the replicated log are taken as given (O2, O7, P5).
 - **Liveness:** that the cluster eventually does what owners asked (O3, liveness part).
 - **The VM manager's part of a start:** that a started pod gets exactly the memory and devices in its spec. Section 5 proves the node's rules on a model; the link between that model and the control plane's "start" is not proven yet.
-- **Scheduling constraints other than capacity, and volume fingerprints:** not modelled yet.
+- **Scheduling constraints other than capacity:** not modelled yet.
 - **Faithfulness:** the model is written by hand from the specification, so its match with the text is checked by people. The code will later have to be proven against the model's rules.
 
 ## 7. Re-running the proofs
@@ -120,6 +137,6 @@ The proof shows why the wiping and the SMMU rules are needed: without them, a fr
 isabelle build -D proofs
 ```
 
-This takes about one minute with Isabelle2026. The files are `Cluster.thy` (the model), `Theorems.thy` (the proofs), `PodGroups.thy` (pod groups), `Attacks.thy` (the attacks on the old text) and `Node.thy` (one node, section 5). None of them contains an unfinished proof.
+This takes a bit more than one minute with Isabelle2026. The files are `Cluster.thy` (the model), `Theorems.thy` (the proofs), `PodGroups.thy` (pod groups), `Sessions.thy` (reboots, withdrawn machines and volumes), `Attacks.thy` (the attacks on earlier texts) and `Node.thy` (one node, section 5). None of them contains an unfinished proof.
 
 To redraw the pictures: `python docs/images/draw_design_proofs.py`.
