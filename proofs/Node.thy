@@ -31,7 +31,11 @@ theory Node
   imports Main
 begin
 
-datatype dom = Pod nat | NodeVM | Ctl
+text \<open>\<open>NodeVM o\<close> is the node VM that serves owner \<open>o\<close> (SPEC D22): one per owner with pods
+  that use a device without SR-IOV. \<open>grp\<close> gives it its owner's group; a node VM shared by
+  several owners would not fit the policy, and the dynamic-VM model of qedsweeper shows the
+  channel it opens.\<close>
+datatype dom = Pod nat | NodeVM nat | Ctl
 
 type_synonym frame = nat
 type_synonym dev = nat
@@ -520,6 +524,20 @@ proof -
   from all have su: "same u (run as s0) (run (purge u as) s0)" using pol_refl by blast
   show "u \<noteq> Ctl \<Longrightarrow> view (run as s0) u = view (run (purge u as) s0) u"
     using su by (simp add: same_def)
+qed
+
+text \<open>D22, P2e: a channel joins a pod only with domains of its own group, so in particular a
+  node VM never shares a frame with a pod of another owner. When the pod's frames are taken back,
+  the channel goes with them (\<open>Unshare\<close> wipes and unmaps it).\<close>
+
+theorem nodevm_own_group:
+  assumes "shared (run as s0) f = Some (d, e)" "{d, e} = {Pod p, NodeVM q}"
+  shows "grp (Pod p) = grp (NodeVM q)"
+proof -
+  have "pol d e" using invariants[of as] assms(1) unfolding inv_def by blast
+  moreover have "d \<noteq> Ctl" "e \<noteq> Ctl" using invariants[of as] assms(1) unfolding inv_def by blast+
+  ultimately have "grp d = grp e" by (auto simp: pol_def)
+  then show ?thesis using assms(2) by (auto simp: doubleton_eq_iff)
 qed
 
 text \<open>The same, stated for owners: removing all steps of the domains of one owner changes
