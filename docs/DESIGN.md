@@ -52,7 +52,7 @@ A pod may run untrusted, vulnerable or malicious software, and its guest kernel 
 | Attacker | In scope | Covered by |
 |---|---|---|
 | Malicious workload in a pod | Yes | seL4 proof + VM manager proof |
-| Compromised node VM (device drivers, virtio backends) | Yes | seL4 proof + VM manager proof; pods use SR-IOV virtual functions, configured only through a checker (P8); crypto component for log storage, node links and virtio I/O |
+| Compromised node VM (device drivers, virtio backends) | Yes | seL4 proof + VM manager proof; pods use SR-IOV virtual functions, configured only through a checker (P8); crypto component for log storage, node links and virtio I/O; virtio backends run in a node VM per owner, so no node VM sees the I/O of two owners (D22) |
 | Compromised VMM of another pod | Yes | seL4 confines each VMM to its own pod |
 | Malicious or buggy DMA device, or one misused by a compromised node VM | Yes | IOMMU (SMMU), configured by the VM manager (P4; IOMMU hardware trusted) |
 | Physical memory attacks (cold boot, DIMM theft, bus snooping) | Optional | CPU memory encryption (TME-MK / SME, or confidential pods) |
@@ -124,7 +124,7 @@ A pod may run untrusted, vulnerable or malicious software, and its guest kernel 
 - `create_pod(kernel, image, memory, vcpus) -> pod_id`
 - `destroy_pod(pod_id)`
 - `assign_device(pod_id, device)` / `release_device(device)`
-- `create_channel(pod_id, crypto)` for virtio queues, only for devices without SR-IOV; the crypto component has its own channel to the node VM
+- `create_channel(pod_id, crypto)` for virtio queues, only for devices without SR-IOV; the crypto component has its own channel to the node VM of the pod's owner (D22), which is revoked when the pod is destroyed
 - `bind_function(vf, networks, volumes)` from the node agent sets the binding table; configuration commands for physical functions proposed by the node VM pass a checker against that table (P8)
 - `attest(report_data) -> report`, called by a pod to get its signed attestation report
 
@@ -134,7 +134,7 @@ Responsibilities: create and destroy pod VMs on demand, give each pod disjoint m
 
 **VMM (one per pod).** User-level program (based on libsel4vm or libvmm) that loads the guest kernel, emulates the interrupt controller and timers, and serves virtio devices. Unproven. Each VMM holds capabilities only for its own pod, so a VMM bug affects only that pod.
 
-**Node VM.** Ordinary Linux running only device drivers. Fully untrusted. Pods use SR-IOV virtual functions directly (D11), so the node VM is not on their I/O path; it runs the drivers of the physical functions but cannot configure them: it proposes configuration commands, and the checker in the VM manager accepts only those that match the binding table (P8). For devices without SR-IOV it serves pod I/O through virtio. It never gets capabilities to pod memory and cannot start or change pods. It can later shrink further or disappear if drivers move to seL4's driver framework (as in LionsOS).
+**Node VM.** Ordinary Linux running only device drivers. Fully untrusted. Pods use SR-IOV virtual functions directly (D11), so the node VM is not on their I/O path; it runs the drivers of the physical functions but cannot configure them: it proposes configuration commands, and the checker in the VM manager accepts only those that match the binding table (P8). For devices without SR-IOV, pod I/O goes through virtio to a separate node VM per owner (D22): a shared node VM would see whether and how much each pod sends, and could pass that on between owners even if everything is encrypted. Below the owners' node VMs such a device must be split by the hardware, given whole to one owner, or shared through a small proven multiplexer. It never gets capabilities to pod memory and cannot start or change pods. It can later shrink further or disappear if drivers move to seL4's driver framework (as in LionsOS).
 
 **Pod groups (D12).** By default every pod is its own VM. An owner may sign a `PodGroup`: its pods then share one VM with one guest kernel and one set of virtual functions, which saves memory and virtual functions. Inside the group, only the untrusted guest kernel keeps the pods apart; this is the owner's choice and changes nothing between owners. The platform can stop only the whole VM, so a change or deletion of a member restarts the group's VM, while a new pod may join a running one, up to the number of members the owner signed. Networks and volumes are joined by the whole group (O13).
 
@@ -376,7 +376,7 @@ The cluster owner signs the admission of each owner key. Only admitted keys can 
 2. Node agent on seL4 (replaces kubelet).
 3. Orchestrator core: API front end (signed manifests, API subset), replicated log, Deployment/ReplicaSet controllers, placement checker; untrusted scheduler.
 4. In-pod agent (unproven, trusted by its own pod only).
-5. AArch64 platform support: QEMU and ZCU102 first, an Arm server later; SR-IOV NIC and NVMe virtual functions for pods (D11), virtio (net, block) where there is no SR-IOV, SMMU support, and GPU passthrough.
+5. AArch64 platform support: QEMU and ZCU102 first, an Arm server later; SR-IOV NIC and NVMe virtual functions for pods (D11), virtio (net, block) through a node VM per owner where there is no SR-IOV (D22), SMMU support, and GPU passthrough.
 6. Crypto component for pod network and disk traffic, log storage and traffic between nodes.
 7. Measured boot and remote attestation (TPM or Caliptra); per-owner key broker, run as a pod, that releases secrets to attested pods.
 
@@ -429,7 +429,7 @@ The cluster owner signs the admission of each owner key. Only admitted keys can 
 | seL4 multicore is not verified (planned for Q3 2028) | One core per proven node | Accept for the first release; follow the multikernel work |
 | No verified seL4 port for Arm servers | First proven node is a development board | Port to an Arm server later, for example bare metal Graviton |
 | seL4's proofs do not cover the IOMMU (SMMU) | A compromised node VM could reach any memory through a DMA device; P1–P4 are incomplete | Extend the proofs to the SMMU; until then, list correct SMMU setup as an assumption |
-| I/O performance (every I/O crosses a VM boundary) | Throughput and latency | SR-IOV virtual functions assigned to pods (D11); shared-memory virtio, batching and dedicated cores where there is no SR-IOV |
+| I/O performance (every I/O crosses a VM boundary) | Throughput and latency | SR-IOV virtual functions assigned to pods (D11); shared-memory virtio through a node VM per owner (D22), batching and dedicated cores where there is no SR-IOV |
 | Flawed specification | Proven but wrong | Short readable top-level theorems, design-level analysis, red teaming |
 | Confidential-VM firmware runs below seL4 | Confidential pods depend on firmware: TDX Module unproven until T1–T6; AMD PSP firmware only partly published | Ship plain-VM pods first; treat confidential pods as "more protected, less proven"; prefer SEV-SNP's add-on checks where proofs are missing |
 | Side channels | Information leakage between pods | Core dedication, time protection |
